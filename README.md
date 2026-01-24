@@ -223,19 +223,91 @@ router = Hanami::Router.new(not_found: ->(_) { [499, {}, []]})
 router.call(Rack::MockRequest.env_for("/unknown")).status # => 499
 ```
 
+### Params
+
+Inside a block endpoint, `params` returns all the params for the request, with symbol keys. Path params override body params of the same name, and body params override query string params of the same name.
+
+You can also read each source on its own: `path_params`, `query_params` and `body_params`. The query string and body are parsed only when you first ask for them. If they cannot be parsed, the endpoint returns 400 Bad Request.
+
+The hashes these methods return belong to the current request, and you can change them. `path_params` returns the same hash as `env["router.path_params"]`, so changes to it show up there too.
+
+```ruby
+Hanami::Router.new do
+  patch "/books/:id" do
+    # PATCH /books/1?page=2, with the form body title=Dune
+    path_params  # => {id: "1"}
+    query_params # => {page: "2"}
+    body_params  # => {title: "Dune"}
+    params       # => {title: "Dune", page: "2", id: "1"}
+  end
+end
+```
+
+`body_params` includes the fields and files from a multipart form, so a file upload works without any body parser:
+
+```ruby
+Hanami::Router.new do
+  post "/uploads" do
+    file = params[:file] # => {filename: "photo.jpg", type: "image/jpeg", tempfile: #<Tempfile>, ...}
+    "Uploaded #{file[:filename]}"
+  end
+end
+```
+
+In any other endpoint, use `Hanami::Router::Params` for the same params:
+
+```ruby
+Hanami::Router.new do
+  patch "/books/:id", to: ->(env) {
+    params = Hanami::Router::Params.new(env)
+
+    params.path  # => {id: "1"}
+    params.query # => {page: "2"}
+    params.body  # => {title: "Dune"}
+    params.to_h  # => {title: "Dune", page: "2", id: "1"}
+
+    [200, {}, ["Book #{params[:id]}"]]
+  }
+end
+```
+
+If the query string or body cannot be parsed, `Params` raises `Hanami::Router::ParamsParsingError`. Rescue this in your endpoint to return 400 Bad Request.
+
+The path params alone are also in `env["router.path_params"]`.
+
+`env["router.params"]` holds path params, query string params and form-urlencoded body params together, so it can't tell you where a param came from.
+
 ### Body Parsers
 
 Rack ignores request bodies unless they come from a form submission.
+This means some configuration is required for requests that either
+include multipart form data, or body text of a different content type.
+
+__Hanami::Router__ includes a feature enables body parsing for specific MIME Types.
+It comes with a built-in multipart form parser, a JSON parser, and also
+the ability to pass custom parsers.
+
+#### Multipart Form Parsing
+
+To enable multipart form parameters in Hanami, include the following
+code in your `config.ru` file:
+
+```
+require "hanami/middleware/body_parser"
+use Hanami::Middleware::BodyParser, :form
+```
+
+⚠️ **If you're working with file upload forms, you'll almost certainly want to
+enable this parser because things will not work as expected otherwise.** ⚠️
+
+
+#### JSON Parsing
+
 If we have a JSON endpoint, the payload isn't available in the params hash:
 
 ```ruby
 Rack::Request.new(env).params # => {}
 ```
-
-This feature enables body parsing for specific MIME Types.
-It comes with a built-in JSON parser and allows to pass custom parsers.
-
-#### JSON Parsing
 
 ```ruby
 # frozen_string_literal: true
