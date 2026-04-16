@@ -730,110 +730,132 @@ module Hanami
     # If the route cannot be recognized, it still returns an object for testing
     # inspection.
     #
-    # @param env [Hash, String, Symbol] Rack env, path or route name
-    # @param options [Hash] a set of options for Rack env or route params
-    # @param params [Hash] a set of params
+    # @overload recognize(path, options = {})
+    #   Recognizes a request for the given path.
     #
-    # @return [Hanami::Routing::RecognizedRoute] the recognized route
+    #   @param path [String] the request path
+    #   @param options [Hash] options for the Rack env, such as `method:`
+    #
+    #   @return [Hanami::Routing::RecognizedRoute] the recognized route
+    #
+    #   @example Successful Path Recognition
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize("/books/23")
+    #     route.verb      # => "GET" (default)
+    #     route.routable? # => true
+    #     route.params    # => {:id=>"23"}
+    #
+    #   @example Failing Recognition For Unknown Path
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize("/books")
+    #     route.verb      # => "GET" (default)
+    #     route.routable? # => false
+    #
+    #   @example Failing Recognition For Path With Wrong HTTP Verb
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize("/books/23", method: :post)
+    #     route.verb      # => "POST"
+    #     route.routable? # => false
+    #
+    # @overload recognize(name, variables = {}, options = {})
+    #   Recognizes a request for the path of the given named route.
+    #
+    #   @param name [Symbol] the route name
+    #   @param variables [Hash] the variables for the route's path
+    #   @param options [Hash] options for the Rack env, such as `method:`
+    #
+    #   @return [Hanami::Routing::RecognizedRoute] the recognized route
+    #
+    #   @example Successful Named Route Recognition
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize(:book, id: 23)
+    #     route.verb      # => "GET" (default)
+    #     route.routable? # => true
+    #     route.params    # => {:id=>"23"}
+    #
+    #   @example Failing Recognition Named Route With Wrong Params
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize(:book)
+    #     route.verb      # => "GET" (default)
+    #     route.routable? # => false
+    #
+    #   @example Failing Recognition Named Route With Wrong HTTP Verb
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize(:book, {id: 1}, method: :post)
+    #     route.verb      # => "POST"
+    #     route.routable? # => false
+    #     route.params    # => {:id=>"1"}
+    #
+    # @overload recognize(env)
+    #   Recognizes a request for the given Rack env.
+    #
+    #   @param env [Hash] the Rack env
+    #
+    #   @return [Hanami::Routing::RecognizedRoute] the recognized route
+    #
+    #   @example Successful Rack Env Recognition
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize(Rack::MockRequest.env_for("/books/23"))
+    #     route.verb      # => "GET" (default)
+    #     route.routable? # => true
+    #     route.params    # => {:id=>"23"}
+    #
+    #   @example Failing Recognition For Rack Env With Wrong HTTP Verb
+    #     require "hanami/router"
+    #
+    #     router = Hanami::Router.new do
+    #       get "/books/:id", to: ->(*) { ... }, as: :book
+    #     end
+    #
+    #     route = router.recognize(Rack::MockRequest.env_for("/books/23", method: :post))
+    #     route.verb      # => "POST"
+    #     route.routable? # => false
     #
     # @since 0.5.0
     #
     # @see Hanami::Router#env_for
     # @see Hanami::Routing::RecognizedRoute
-    #
-    # @example Successful Path Recognition
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize("/books/23")
-    #   route.verb      # => "GET" (default)
-    #   route.routable? # => true
-    #   route.params    # => {:id=>"23"}
-    #
-    # @example Successful Rack Env Recognition
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize(Rack::MockRequest.env_for("/books/23"))
-    #   route.verb      # => "GET" (default)
-    #   route.routable? # => true
-    #   route.params    # => {:id=>"23"}
-    #
-    # @example Successful Named Route Recognition
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize(:book, id: 23)
-    #   route.verb      # => "GET" (default)
-    #   route.routable? # => true
-    #   route.params    # => {:id=>"23"}
-    #
-    # @example Failing Recognition For Unknown Path
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize("/books")
-    #   route.verb      # => "GET" (default)
-    #   route.routable? # => false
-    #
-    # @example Failing Recognition For Path With Wrong HTTP Verb
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize("/books/23", method: :post)
-    #   route.verb      # => "POST"
-    #   route.routable? # => false
-    #
-    # @example Failing Recognition For Rack Env With Wrong HTTP Verb
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize(Rack::MockRequest.env_for("/books/23", method: :post))
-    #   route.verb      # => "POST"
-    #   route.routable? # => false
-    #
-    # @example Failing Recognition Named Route With Wrong Params
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize(:book)
-    #   route.verb      # => "GET" (default)
-    #   route.routable? # => false
-    #
-    # @example Failing Recognition Named Route With Wrong HTTP Verb
-    #   require "hanami/router"
-    #
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(*) { ... }, as: :book
-    #   end
-    #
-    #   route = router.recognize(:book, {method: :post}, {id: 1})
-    #   route.verb      # => "POST"
-    #   route.routable? # => false
-    #   route.params    # => {:id=>"1"}
     def recognize(env, params = {}, options = {})
       require "hanami/router/recognized_route"
+
+      # Route variables only apply to named routes, so for a path, treat a lone
+      # hash as Rack env options: `recognize("/books", method: :post)`
+      options, params = params, {} if env.is_a?(::String) && options.empty?
 
       env = env_for(env, params, options)
       match = lookup(env)
