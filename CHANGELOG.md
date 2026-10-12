@@ -14,6 +14,8 @@ Rack compatible HTTP router for Ruby.
 
 ### Fixed
 
+- Trie#find keeps every path it looks up (@aaronmallen in #312)
+
 ### Security
 
 - Apply a scope's middleware to all of its paths when it contains a nested scope or slice with its own middleware. Previously, paths in the outer scope that weren't in the nested scope skipped the outer scope's middleware, such as authentication. (@parndt in GHSA-73j7-6jvw-2v7g)
