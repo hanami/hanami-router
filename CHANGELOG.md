@@ -16,6 +16,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Fixed
 
+- Trie#find keeps every path it looks up (@aaronmallen in #312)
+
 ### Security
 
 [Unreleased]: http://github.com/hanami/hanami-router/compare/v3.0.2...HEAD
