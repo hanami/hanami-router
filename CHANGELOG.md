@@ -16,6 +16,8 @@ Rack compatible HTTP router for Ruby.
 
 ### Security
 
+- Stop concurrent requests to the same route from receiving each other's path params. Matching a route stored the captured params on the route itself, so a thread switch between matching and reading them could give one request another's params. (@parndt in GHSA-wgjv-fq27-94m7)
+
 [Unreleased]: http://github.com/hanami/hanami-router/compare/v2.3.1...main
 
 ## [2.3.1] - 2025-12-17
