@@ -14,14 +14,22 @@ Rack compatible HTTP router for Ruby.
 
 ### Fixed
 
-- Trie#find keeps every path it looks up (@aaronmallen in #312)
+### Security
+
+[Unreleased]: http://github.com/hanami/hanami-router/compare/v2.3.2...main
+
+## [2.3.2] - 2026-12-02
+
+### Fixed
+
+- Fix a memory leak where the router kept every request path it received in memory. (@aaronmallen in #312)
 
 ### Security
 
 - Apply a scope's middleware to all of its paths when it contains a nested scope or slice with its own middleware. Previously, paths in the outer scope that weren't in the nested scope skipped the outer scope's middleware, such as authentication. (@parndt in GHSA-73j7-6jvw-2v7g)
 - Stop concurrent requests to the same route from receiving each other's path params. Matching a route stored the captured params on the route itself, so a thread switch between matching and reading them could give one request another's params. (@parndt in GHSA-wgjv-fq27-94m7)
 
-[Unreleased]: http://github.com/hanami/hanami-router/compare/v2.3.1...main
+[2.3.2]: http://github.com/hanami/hanami-router/compare/v2.3.1...v2.3.2
 
 ## [2.3.1] - 2025-12-17
 
