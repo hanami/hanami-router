@@ -17,7 +17,6 @@ Gem::Specification.new do |spec|
   spec.files         = `git ls-files -- lib/* CHANGELOG.md LICENSE.md README.md hanami-router.gemspec`.split($/)
   spec.executables   = []
   spec.require_paths = ["lib"]
-  spec.metadata["rubygems_mfa_required"] = "true"
   spec.required_ruby_version = ">= 3.2"
 
   spec.add_dependency "rack",               ">= 2.2.16"
