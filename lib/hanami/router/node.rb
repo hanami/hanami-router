@@ -58,6 +58,13 @@ module Hanami
         nil
       end
 
+      # Returns the path, as it was defined, of the first leaf matching the given path, or nil.
+      #
+      # @api private
+      def route_path(path)
+        @leaves&.find { |leaf| leaf.match(path) }&.matcher&.to_s
+      end
+
       private
 
       # @api private
