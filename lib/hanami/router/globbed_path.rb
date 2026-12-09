@@ -18,6 +18,13 @@ module Hanami
           []
         end
       end
+
+      # The path, as it was defined.
+      #
+      # @api private
+      def route_path
+        @path.to_s
+      end
     end
   end
 end

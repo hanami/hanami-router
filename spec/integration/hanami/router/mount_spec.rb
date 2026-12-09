@@ -141,4 +141,48 @@ RSpec.describe Hanami::Router do
       expect(response.body).to eq("/articles")
     end
   end
+
+  # GHSA-3rqp-v47r-m76g
+  context "segment boundaries" do
+    let(:router) do
+      endpoint = ->(env) {
+        body = "#{env[Rack::SCRIPT_NAME]}|#{env[Rack::PATH_INFO]}"
+        [200, rack_headers({"Content-Length" => body.bytesize.to_s}), [body]]
+      }
+
+      Hanami::Router.new do
+        mount endpoint, at: "/api"
+        mount endpoint, at: "/trailing/"
+        mount endpoint, at: "/stations/:id", id: /\d+/
+
+        scope "admin" do
+          mount endpoint, at: "/"
+        end
+      end
+    end
+    let(:app) { Rack::MockRequest.new(router) }
+
+    it "matches the prefix as whole segments" do
+      expect(app.get("/api").body).to eq("/api|")
+      expect(app.get("/api/").body).to eq("/api|/")
+      expect(app.get("/api/x").body).to eq("/api|/x")
+      expect(app.get("/admin").body).to eq("/admin|")
+      expect(app.get("/admin/x").body).to eq("/admin|/x")
+      expect(app.get("/stations/42/x").body).to eq("/stations/42|/x")
+    end
+
+    it "does not match a prefix that ends inside a segment" do
+      expect(app.get("/apifoo").status).to eq(404)
+      expect(app.get("/api.json").status).to eq(404)
+      expect(app.get("/api%2Fx").status).to eq(404)
+      expect(app.get("/adminfoo").status).to eq(404)
+      expect(app.get("/admin%2Fx").status).to eq(404)
+      expect(app.get("/stations/42abc").status).to eq(404)
+    end
+
+    it "keeps matching mounts defined with a trailing slash" do
+      expect(app.get("/trailing/").body).to eq("/trailing/|")
+      expect(app.get("/trailing/x").body).to eq("/trailing/|x")
+    end
+  end
 end

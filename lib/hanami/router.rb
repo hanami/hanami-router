@@ -118,6 +118,32 @@ module Hanami
       ).to_a
     end
 
+    # Returns the path of the route that matches the request, as it was defined (such as
+    # "/books/:id"), or nil. Does not change the env.
+    #
+    # Used by {Hanami::Middleware::App} to choose the middleware for a request that more than one
+    # middleware scope could serve.
+    #
+    # @param env [Hash] a Rack env
+    #
+    # @return [String, nil]
+    #
+    # @api private
+    def route_path(env)
+      # A fixed route's path is the request path. Like #fixed, treat an empty path as "/".
+      if fixed(env)
+        path_info = env[::Rack::PATH_INFO]
+        return path_info.empty? ? DEFAULT_PREFIX : path_info
+      end
+
+      variable_path = @variable[env[::Rack::REQUEST_METHOD]]&.route_path(env[::Rack::PATH_INFO])
+      return variable_path if variable_path
+
+      # A mount changes SCRIPT_NAME and PATH_INFO when it matches, so match on a copy.
+      copy = env.dup
+      @globs_and_mounts.find { |path| !path.endpoint_and_params(copy).empty? }&.route_path
+    end
+
     # Defines a named root route (a GET route for "/")
     #
     # @param to [#call] the Rack endpoint

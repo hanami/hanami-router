@@ -16,6 +16,38 @@ Rack compatible HTTP router for Ruby.
 
 ### Security
 
+- Apply path-scoped middleware to percent-encoded request paths. Previously, a path like `/%61dmin/...` reached mounted apps and globbed routes inside `scope "admin"` without running that scope's middleware, such as authentication. (@timriley, @thegraystack in GHSA-3rqp-v47r-m76g)
+- Match mount prefixes on whole path segments only. Previously, a mount at `/admin` also matched `/adminfoo` and `/admin%2Ffoo`, which skipped middleware for the `/admin` path. Requests like `/admin.json` no longer reach an app mounted at `/admin`. (@timriley in GHSA-3rqp-v47r-m76g)
+- Run the middleware of the scope a request's route belongs to, when scopes on separate branches both match the request. (@timriley in GHSA-3rqp-v47r-m76g)
+
+  Previously, path-scoped middleware was chosen from the request path alone, preferring fixed path segments over variable ones, while the router chose the route separately. The two could disagree. For example, with `use` in both `scope "api"` and `scope ":locale"`, `/api/admin` matches both (with `locale = "api"`). The path chose the `api` middleware, but the router sent the request to the `:locale` scope's `/admin` route, which then ran without the `:locale` middleware.
+
+  This also affected mounts and globbed routes in sibling scopes, sibling variable scopes such as `/books/:id` and `/books/:book_id`, optional scopes such as `scope "(:locale)"`, and requests where a fixed scope's path was a dead end.
+
+  Now, when a request matches scopes on separate branches, the router finds the route first, and the request runs the middleware of the scope the route was defined in. Below the end of the route's own path (for mounts and globbed routes), the rest of the request path chooses any deeper scope, as before. Requests that match only nested scopes, such as `/admin` and `/admin/reports`, work exactly as before, as do apps with no scopes on separate branches.
+
+  If the root (`"/"`) middleware stack includes `Rack::MethodOverride` (as Hanami's does), it is applied before the scope is chosen, so a method override form reaches its route and runs that route's scope's middleware. `Rack::MethodOverride` in any other stack runs only after the scope is chosen. For these requests, middleware placed before `Rack::MethodOverride` in the root stack sees the overridden method. Errors raised while reading the form body, such as Rack's multipart limit errors, don't pass through that middleware (for example, error rendering).
+
+  Middleware that changes the request's path or method after the scope is chosen is trusted, as before: the router routes the changed request, even to a route in a scope whose middleware did not run. Rewrites meant to affect routing belong outside the app, for example in `config.ru`.
+
+  One case now runs different middleware than before. When a fixed scope and a variable scope both match a request, and the router calls a route from the variable scope, that route now runs its own scope's middleware, not the fixed scope's. For example:
+
+  ```ruby
+  scope "stations" do
+    scope ":id" do
+      use StationMiddleware
+      get "/edit", to: "stations.edit"
+    end
+
+    scope "new" do
+      use NewStationGuard
+      get "/", to: "stations.new"
+    end
+  end
+  ```
+
+  `GET /stations/new/edit` is routed to `stations.edit` (with `id = "new"`), so it now runs `StationMiddleware`, not `NewStationGuard`. Before, it ran `NewStationGuard` only because the path starts with `/stations/new`. The same applies to `scope ":locale"` next to `scope "admin"`: `GET /admin/about`, routed to the `/:locale/about` route, now runs the `:locale` middleware, not the `admin` middleware. It also applies to two variable scopes, such as `scope ":locale"` and `scope ":org"`, where the path alone chose whichever came first. To keep the old coverage, `use` the middleware in both scopes, or in a shared parent scope.
+
 [Unreleased]: http://github.com/hanami/hanami-router/compare/v2.3.2...main
 
 ## [2.3.2] - 2026-12-02
