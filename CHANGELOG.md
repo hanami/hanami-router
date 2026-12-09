@@ -16,6 +16,12 @@ Rack compatible HTTP router for Ruby.
 
 ### Security
 
+[Unreleased]: http://github.com/hanami/hanami-router/compare/v2.3.3...main
+
+## [2.3.3] - 2026-12-09
+
+### Security
+
 - Apply path-scoped middleware to percent-encoded request paths. Previously, a path like `/%61dmin/...` reached mounted apps and globbed routes inside `scope "admin"` without running that scope's middleware, such as authentication. (@timriley, @thegraystack in GHSA-3rqp-v47r-m76g)
 - Match mount prefixes on whole path segments only. Previously, a mount at `/admin` also matched `/adminfoo` and `/admin%2Ffoo`, which skipped middleware for the `/admin` path. Requests like `/admin.json` no longer reach an app mounted at `/admin`. (@timriley in GHSA-3rqp-v47r-m76g)
 - Run the middleware of the scope a request's route belongs to, when scopes on separate branches both match the request. (@timriley in GHSA-3rqp-v47r-m76g)
@@ -48,7 +54,7 @@ Rack compatible HTTP router for Ruby.
 
   `GET /stations/new/edit` is routed to `stations.edit` (with `id = "new"`), so it now runs `StationMiddleware`, not `NewStationGuard`. Before, it ran `NewStationGuard` only because the path starts with `/stations/new`. The same applies to `scope ":locale"` next to `scope "admin"`: `GET /admin/about`, routed to the `/:locale/about` route, now runs the `:locale` middleware, not the `admin` middleware. It also applies to two variable scopes, such as `scope ":locale"` and `scope ":org"`, where the path alone chose whichever came first. To keep the old coverage, `use` the middleware in both scopes, or in a shared parent scope.
 
-[Unreleased]: http://github.com/hanami/hanami-router/compare/v2.3.2...main
+[2.3.3]: http://github.com/hanami/hanami-router/compare/v2.3.2...v2.3.3
 
 ## [2.3.2] - 2026-12-02
 
