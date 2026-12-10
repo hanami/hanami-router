@@ -26,21 +26,21 @@ RSpec.describe Hanami::Router::Trie do
       match = subject.find("/123")
 
       expect(match.endpoint).to eq(foo.endpoint)
-      expect(match.params).to eq({"foo" => "123"})
+      expect(match.params).to eq({foo: "123"})
     end
 
     it "matches path with variable segment followed by fixed segment" do
       match = subject.find("/123/bar")
 
       expect(match.endpoint).to eq(bar.endpoint)
-      expect(match.params).to eq({"foo" => "123"})
+      expect(match.params).to eq({foo: "123"})
     end
 
     it "matches correct path with variable segment based on constraints" do
       match = subject.find("/qux")
 
       expect(match.endpoint).to eq(baz.endpoint)
-      expect(match.params).to eq({"baz" => "qux"})
+      expect(match.params).to eq({baz: "qux"})
     end
   end
 end

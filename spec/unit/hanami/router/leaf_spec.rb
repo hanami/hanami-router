@@ -41,7 +41,7 @@ RSpec.describe Hanami::Router::Leaf do
       let(:route) { "test/:route" }
 
       it "returns captured params" do
-        expect(subject.match("test/path")).to eq("route" => "path")
+        expect(subject.match("test/path")).to eq(route: "path")
       end
 
       # Leaves are shared by concurrent requests, so matching must not write per-request state to
@@ -49,8 +49,8 @@ RSpec.describe Hanami::Router::Leaf do
       it "does not store per-request state on the leaf" do
         subject.freeze
 
-        expect(subject.match("test/one")).to eq("route" => "one")
-        expect(subject.match("test/two")).to eq("route" => "two")
+        expect(subject.match("test/one")).to eq(route: "one")
+        expect(subject.match("test/two")).to eq(route: "two")
       end
     end
   end

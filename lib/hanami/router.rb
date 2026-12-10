@@ -1375,7 +1375,9 @@ module Hanami
 
       env[PARAMS] =
         if no_query && body.equal?(EMPTY_HASH)
-          params.nil? || params.empty? ? {} : Params.deep_symbolize(params)
+          # Path params come from a new match for each request, with symbol keys, so they can be
+          # used as they are. An empty one may be shared, so it is replaced by a new hash.
+          params.nil? || params.empty? ? {} : params
         else
           _request_params(body, query_string, params)
         end
@@ -1392,9 +1394,10 @@ module Hanami
       # again to symbolize its keys.
       query = ::Rack::Utils.parse_nested_query(query_string)
       request_params = body.equal?(EMPTY_HASH) ? query : body.merge!(query)
-      request_params.merge!(params) if params
 
-      Params.deep_symbolize(request_params)
+      # Path params take precedence over params from the query string and body.
+      symbolized = Params.deep_symbolize(request_params)
+      params ? symbolized.merge!(params) : symbolized
     end
 
     # Merges the request's params into the params from earlier middleware.
@@ -1403,8 +1406,12 @@ module Hanami
     def _merge_env_params(env, params)
       env[PARAMS].merge!(_form_urlencoded_body(env))
       env[PARAMS].merge!(::Rack::Utils.parse_nested_query(env[::Rack::QUERY_STRING]))
-      env[PARAMS].merge!(params) if params
       env[PARAMS] = Params.deep_symbolize(env[PARAMS])
+
+      # Path params take precedence over params set before routing, and from the query string and
+      # body. Merge them after symbolizing, so that a symbol key set before routing can't come
+      # before a string key from the query string.
+      env[PARAMS].merge!(params) if params
 
       env
     end
@@ -1450,10 +1457,14 @@ module Hanami
     # @since 2.0.0
     # @api private
     def _not_allowed_variable(env)
+      return if @variable.empty?
+
+      path_info = env[::Rack::PATH_INFO]
+      segments = Trie.segments(path_info)
       found = []
 
       @variable.each do |http_method, routes|
-        next if routes.find(env[::Rack::PATH_INFO]).nil?
+        next if routes.find(path_info, segments).nil?
 
         found << http_method
       end

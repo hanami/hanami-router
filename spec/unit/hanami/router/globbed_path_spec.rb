@@ -35,7 +35,7 @@ RSpec.describe Hanami::Router::GlobbedPath do
         Rack::REQUEST_METHOD => "PUT"
       )
 
-      expected = Hanami::Router::Match.new(to, {"any" => "orders"}, scope, ["PUT"])
+      expected = Hanami::Router::Match.new(to, {any: "orders"}, scope, ["PUT"])
       expect(subject.match(env)).to eq(expected)
     end
   end
