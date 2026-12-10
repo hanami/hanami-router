@@ -92,7 +92,7 @@ RSpec.describe Hanami::Router::Node do
           path = "/123"
           subject.put(segment).leaf!(route, to, constraints)
 
-          expect(subject.get(segment).match(path)).to eq(to.with_params({"foo" => "123"}))
+          expect(subject.get(segment).match(path)).to eq(to.with_params({foo: "123"}))
         end
       end
     end

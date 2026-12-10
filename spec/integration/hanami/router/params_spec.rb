@@ -208,6 +208,15 @@ RSpec.describe "Params" do
 
       expect(env["router.params"]).to eq(id: expected)
     end
+
+    it "gives path variables priority over params set before routing" do
+      expected = "23"
+      env = Rack::MockRequest.env_for("/user/#{expected}/update?id=1", method: "PATCH")
+      env["router.params"] = {id: "0"}
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(id: expected)
+    end
   end
 
   private

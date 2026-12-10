@@ -26,7 +26,7 @@ module Hanami
       # @api private
       # @since 2.2.0
       def match(path)
-        matcher.match(path)&.named_captures
+        matcher.match(path)&.named_captures(symbolize_names: true)
       end
     end
   end

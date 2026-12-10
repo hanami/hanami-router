@@ -98,7 +98,7 @@ RSpec.describe Hanami::Router::MountedPath do
       end
 
       it "returns the named captures" do
-        expect(subject.match(env).params).to eq({"station_id" => "42"})
+        expect(subject.match(env).params).to eq({station_id: "42"})
       end
     end
   end

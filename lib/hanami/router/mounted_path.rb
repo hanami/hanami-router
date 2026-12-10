@@ -7,6 +7,7 @@ module Hanami
         @prefix = prefix
         @app = app
         @scope = scope
+        @captures = !prefix.names.empty?
       end
 
       # Returns a {Match} for the request, or nil. Does not change the env: the match carries the
@@ -33,7 +34,7 @@ module Hanami
           script_name = env[::Rack::SCRIPT_NAME].to_s + matched_path
         end
 
-        MountMatch.new(@app, match.named_captures, @scope, script_name, path_info)
+        MountMatch.new(@app, params(match), @scope, script_name, path_info)
       end
 
       # Returns true if a prefix match ends at a segment boundary: the rest of the path is empty or
@@ -42,6 +43,13 @@ module Hanami
       # @api private
       def self.segment_boundary?(matched_path, rest)
         rest.empty? || rest.start_with?("/") || matched_path.end_with?("/")
+      end
+
+      private
+
+      # Most mount prefixes have no dynamic segments, so skip extracting their (empty) captures.
+      def params(match)
+        @captures ? match.named_captures(symbolize_names: true) : EMPTY_HASH
       end
     end
   end
