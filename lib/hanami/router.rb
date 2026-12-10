@@ -1457,10 +1457,14 @@ module Hanami
     # @since 2.0.0
     # @api private
     def _not_allowed_variable(env)
+      return if @variable.empty?
+
+      path_info = env[::Rack::PATH_INFO]
+      segments = Trie.segments(path_info)
       found = []
 
       @variable.each do |http_method, routes|
-        next if routes.find(env[::Rack::PATH_INFO]).nil?
+        next if routes.find(path_info, segments).nil?
 
         found << http_method
       end

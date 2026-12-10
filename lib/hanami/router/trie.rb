@@ -22,7 +22,7 @@ module Hanami
       # @api private
       # @since 2.0.0
       def add(route, to, constraints)
-        segments = segments_from(route)
+        segments = Trie.segments(route)
         node = @root
 
         segments.each do |segment|
@@ -32,10 +32,14 @@ module Hanami
         node.leaf!(route, to, constraints)
       end
 
+      # Returns the match for the path, or nil.
+      #
+      # Pass the path's segments (see {.segments}) to look up the same path in several tries without
+      # splitting it each time.
+      #
       # @api private
       # @since 2.0.0
-      def find(path)
-        segments = segments_from(path)
+      def find(path, segments = Trie.segments(path))
         node = @root
 
         return unless segments.all? { |segment| node = node.get(segment) }
@@ -43,16 +47,15 @@ module Hanami
         node.match(path)
       end
 
-      private
-
       # @api private
       # @since 2.0.0
       SEGMENT_SEPARATOR = "/"
       private_constant :SEGMENT_SEPARATOR
 
+      # Returns the segments of the path that {#find} walks.
+      #
       # @api private
-      # @since 2.2.0
-      def segments_from(path)
+      def self.segments(path)
         _, *segments = path.split(SEGMENT_SEPARATOR)
         segments
       end
