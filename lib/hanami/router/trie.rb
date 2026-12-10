@@ -35,23 +35,15 @@ module Hanami
       # @api private
       # @since 2.0.0
       def find(path)
-        node_for(path)&.match(path)
-      end
+        segments = segments_from(path)
+        node = @root
 
-      # Returns the path, as it was defined, of the route that {#find} finds, or nil.
-      #
-      # @api private
-      def route_path(path)
-        node_for(path)&.route_path(path)
+        return unless segments.all? { |segment| node = node.get(segment) }
+
+        node.match(path)
       end
 
       private
-
-      # @api private
-      def node_for(path)
-        node = @root
-        node if segments_from(path).all? { |segment| node = node.get(segment) }
-      end
 
       # @api private
       # @since 2.0.0

@@ -47,7 +47,7 @@ RSpec.describe Hanami::Router::Node do
         it "returns nil" do
           segment = "foo"
           route = "/foo"
-          to = double("to")
+          to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {}
           path = "/bar"
           subject.put(segment).leaf!(route, to, constraints)
@@ -57,14 +57,14 @@ RSpec.describe Hanami::Router::Node do
       end
 
       context "and match is found" do
-        it "returns the endpoint and captured params" do
+        it "returns the match with the captured params" do
           segment = "foo"
           route = "/foo"
-          to = double("to")
+          to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {}
           subject.put(segment).leaf!(route, to, constraints)
 
-          expect(subject.get(segment).match(route)).to eq([to, {}])
+          expect(subject.get(segment).match(route)).to eq(to.with_params({}))
         end
       end
     end
@@ -74,7 +74,7 @@ RSpec.describe Hanami::Router::Node do
         it "returns nil" do
           segment = ":foo"
           route = "/:foo"
-          to = double("to")
+          to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {foo: :digit}
           path = "/bar"
           subject.put(segment).leaf!(route, to, constraints)
@@ -84,15 +84,15 @@ RSpec.describe Hanami::Router::Node do
       end
 
       context "and match found" do
-        it "returns the endpoint and captured params" do
+        it "returns the match with the captured params" do
           segment = ":foo"
           route = "/:foo"
-          to = double("to")
+          to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {foo: :digit}
           path = "/123"
           subject.put(segment).leaf!(route, to, constraints)
 
-          expect(subject.get(segment).match(path)).to eq([to, {"foo" => "123"}])
+          expect(subject.get(segment).match(path)).to eq(to.with_params({"foo" => "123"}))
         end
       end
     end

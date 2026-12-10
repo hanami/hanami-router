@@ -1,76 +1,84 @@
 # frozen_string_literal: true
 
-require "hanami/middleware/app"
 require "rack/mock"
+
+# Middleware for specs of scoped middleware, given to `use` inside router blocks. They record in
+# the env, or in the response body, which middleware ran.
+#
+# These are top-level constants so that router blocks, which run with the router as `self`, can
+# reach them.
+module Chain
+  # Records its name in the env, then calls the app.
+  class Tag
+    def initialize(app, name)
+      @app = app
+      @name = name
+    end
+
+    def call(env)
+      (env["test.chain"] ||= []) << @name
+      @app.call(env)
+    end
+  end
+
+  # Responds with 401, its name, and the chain so far, without calling the app.
+  class Deny
+    def initialize(_app, name)
+      @name = name
+    end
+
+    def call(env)
+      [401, {}, ["DENIED #{@name} chain=#{env.fetch("test.chain", []).join(",")}"]]
+    end
+  end
+
+  # Changes env values (`key => [pattern, replacement]`), then calls the app.
+  class Rewrite
+    def initialize(app, **changes)
+      @app = app
+      @changes = changes
+    end
+
+    def call(env)
+      @changes.each { |key, (from, to)| env[key.to_s] = env[key.to_s].sub(from, to) }
+      @app.call(env)
+    end
+  end
+
+  # Calls the app with a copy of the env that lacks the router's own keys, as middleware that builds
+  # a new env would.
+  class FreshEnv
+    def initialize(app)
+      @app = app
+    end
+
+    def call(env)
+      @app.call(env.reject { |key, _| key.start_with?("hanami.") })
+    end
+  end
+
+  # An endpoint that responds with its name and the chain that ran before it.
+  def self.endpoint(name)
+    ->(env) { [200, {}, ["#{name} chain=#{env.fetch("test.chain", []).join(",")}"]] }
+  end
+end
 
 module RSpec
   module Support
-    # Helpers for specs of Hanami::Middleware::App. Middleware made with `tag` and `deny`, and
-    # endpoints made with `endpoint`, report in their response body which middleware chain ran.
+    # Helpers for specs of scoped middleware. Use with the middleware in {Chain}.
     #
     # Include it in the specs that use it.
     module MiddlewareChains
       private
 
-      # A stack with middleware that records its name in the env, then calls the app.
-      def tag(name)
-        middleware = Class.new do
-          define_method(:initialize) { |app| @app = app }
-          define_method(:call) do |env|
-            (env["test.chain"] ||= []) << name
-            @app.call(env)
-          end
-        end
-
-        [[middleware, [], {}, nil]]
-      end
-
-      # A stack with middleware that responds with 401, its name, and the chain so far, without
-      # calling the app.
-      def deny(name)
-        middleware = Class.new do
-          define_method(:initialize) { |_app| }
-          define_method(:call) { |env| [401, {}, ["DENIED #{name} chain=#{env.fetch("test.chain", []).join(",")}"]] }
-        end
-
-        [[middleware, [], {}, nil]]
-      end
-
-      # A stack with middleware that changes env values (`key => [pattern, replacement]`), then
-      # calls the app.
-      def rewrite(**changes)
-        middleware = Class.new do
-          define_method(:initialize) { |app| @app = app }
-          define_method(:call) do |env|
-            changes.each { |key, (from, to)| env[key.to_s] = env[key.to_s].sub(from, to) }
-            @app.call(env)
-          end
-        end
-
-        [[middleware, [], {}, nil]]
-      end
-
-      # A stack with Rack::MethodOverride.
-      def method_override
-        require "rack/method_override"
-        [[::Rack::MethodOverride, [], {}, nil]]
-      end
-
       # An endpoint that responds with its name and the chain that ran before it.
       def endpoint(name)
-        ->(env) { [200, {}, ["#{name} chain=#{env.fetch("test.chain", []).join(",")}"]] }
+        Chain.endpoint(name)
       end
 
-      # Builds a cumulative mapping, as Hanami does: each path's stack includes the stacks of every
-      # path that it starts with.
-      def cumulative(stacks)
-        stacks.to_h { |path, _| [path, stacks.select { |prefix, _| path.start_with?(prefix) }.values.flatten(1)] }
-      end
-
-      # Builds a Hanami::Middleware::App for a router with the given routes, and the cumulative
-      # mapping for the given stacks.
-      def build(stacks, &routes)
-        Hanami::Middleware::App.new(Hanami::Router.new(&routes), cumulative(stacks))
+      # Builds a frozen router with the given routes, as Hanami serves it.
+      def build(**options, &routes)
+        Hanami::Router.new(**options, &routes).freeze
       end
 
       # Builds the env directly, so that any PATH_INFO works (Rack::MockRequest rejects some raw

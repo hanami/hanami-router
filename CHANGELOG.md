@@ -9,11 +9,40 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 
 ### Added
 
+- Add `Hanami::Router#use`, to add Rack middleware to the router. In a Hanami app, `use` in your routes now calls this. (@timriley)
+
+  ```ruby
+  Hanami::Router.new do
+    use Rack::MethodOverride
+
+    scope "admin" do
+      use AdminAuthentication
+      get "/", to: "admin.dashboard"
+    end
+  end
+  ```
+
+  Middleware outside any `scope` runs for every request, before routing, and can change the request (as `Rack::MethodOverride` does) in a way that influences the routing. Middleware inside a `scope` runs only for the routes defined in that scope, after the router chooses the route. It can't send the request to a different route: if it changes the request method, the router responds with 405.
+
+  For a request that matches no route, the middleware of the deepest scope matching the path still runs, before the 404 or 405. So authentication in `scope "admin"` also covers unknown paths under `/admin`. Scope blocks with the same path share their middleware.
+- Allow `scope` without a path, to give routes their own middleware without changing their paths or names. (@timriley)
+
+  ```ruby
+  scope do
+    use RateLimit
+    post "/sign_in", to: "sessions.create"
+  end
+  ```
+
 ### Changed
+
+- Skip parsing params for requests with no query string or form body. This makes routing these requests up to a third faster. (@timriley)
 
 ### Deprecated
 
 ### Removed
+
+- Remove the separate layer in front of the router that ran the middleware from `use` in Hanami routes (`Hanami::Middleware::App`). The router now runs this middleware itself. Upgrade hanami to v3.1 along with hanami-router. (@timriley)
 
 ### Fixed
 
@@ -27,13 +56,9 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 
   This also affected mounts and globbed routes in sibling scopes, sibling variable scopes such as `/books/:id` and `/books/:book_id`, optional scopes such as `scope "(:locale)"`, and requests where a fixed scope's path was a dead end.
 
-  Now, when a request matches scopes on separate branches, the router finds the route first, and the request runs the middleware of the scope the route was defined in. Below the end of the route's own path (for mounts and globbed routes), the rest of the request path chooses any deeper scope, as before. Requests that match only nested scopes, such as `/admin` and `/admin/reports`, work exactly as before, as do apps with no scopes on separate branches.
+  Now the router chooses the route first, and the request runs the middleware of that route's scopes (see `Hanami::Router#use`). A mount or globbed route runs only its own scopes' middleware, even when the path continues into a deeper scope. Requests that match only nested scopes, such as `/admin` and `/admin/reports`, work as before.
 
-  If the root (`"/"`) middleware stack includes `Rack::MethodOverride` (as Hanami's does), it is applied before the scope is chosen, so a method override form reaches its route and runs that route's scope's middleware. `Rack::MethodOverride` in any other stack runs only after the scope is chosen. For these requests, middleware placed before `Rack::MethodOverride` in the root stack sees the overridden method. Errors raised while reading the form body, such as Rack's multipart limit errors, don't pass through that middleware (for example, error rendering).
-
-  Middleware that changes the request's path or method after the scope is chosen is trusted, as before: the router routes the changed request, even to a route in a scope whose middleware did not run. Rewrites meant to affect routing belong outside the app, for example in `config.ru`.
-
-  One case now runs different middleware than before. When a fixed scope and a variable scope both match a request, and the router calls a route from the variable scope, that route now runs its own scope's middleware, not the fixed scope's. For example:
+  Some other requests also run different middleware than before. When a fixed scope and a variable scope both match a request, and the router calls a route from the variable scope, that route now runs its own scope's middleware, not the fixed scope's. For example:
 
   ```ruby
   scope "stations" do

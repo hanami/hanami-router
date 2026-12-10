@@ -24,6 +24,8 @@ module Hanami
     require "hanami/router/mounted_path"
     require "hanami/router/rack_utils"
     require "hanami/router/formatter"
+    require "hanami/router/match"
+    require "hanami/router/scope"
 
     # URL helpers for other Hanami integrations
     #
@@ -109,22 +111,51 @@ module Hanami
       @variable = {}
       @globs_and_mounts = []
       @routes = []
+      @scope = @root_scope = Scope.new(method(:dispatch))
+      # The match for a request that no route matches, and no scope's path covers: it runs only the
+      # root middleware (see #unrouted).
+      @unrouted_root_match = Match.new(nil, nil, @root_scope).freeze
+      # The Rack app that routes a request, for the root middleware to call (see #call).
+      @routing_app = method(:route)
       @blk = blk
       instance_eval(&blk) if blk
     end
 
     # Freezes the router, along with its {#routes}.
     #
+    # Also builds the middleware given to {#use}, so that it is not built while serving requests.
+    #
     # @return [self]
     #
     # @since 2.0.0
     # @api public
     def freeze
+      return self if frozen?
+
       @routes.freeze
+      @root_app = @root_scope.build_around(@routing_app)
+      @root_scope.each_scope(&:freeze)
+      unrouted_matches
       super
     end
 
     # Resolve the given Rack env to a registered endpoint and invokes it.
+    #
+    # 1. The middleware given to {#use} outside any {#scope} runs first, for every request, as Rack
+    #    middleware in front of the router would. It may change the request, and the router routes
+    #    the changed request. For example, `Rack::MethodOverride` here lets HTML forms send PUT,
+    #    PATCH and DELETE requests.
+    # 2. The router matches the request to a route, once.
+    # 3. It runs the middleware of the route's scope and every enclosing scope, outermost first,
+    #    and then the route's endpoint.
+    #
+    # A request that matches no route runs the middleware of the deepest scope whose path matches
+    # the request's path, if any, and then responds as not allowed (405) or not found (404).
+    #
+    # Middleware in a scope runs after the route is chosen, so it cannot change the route. The
+    # endpoint is always the one that matched, and gets the params from the path as it matched.
+    # Middleware in a scope that changes the request's method gets a not allowed response instead
+    # of the endpoint.
     #
     # @param env [Hash] a Rack env
     #
@@ -132,45 +163,67 @@ module Hanami
     #
     # @since 0.1.0
     def call(env)
-      endpoint, params = lookup(env)
-
-      unless endpoint
-        return not_allowed(env) || not_found(env)
-      end
-
-      # Rack 3 no longer requires "rack.input" to be rewindable. Force input to be rewindable to
-      # maintain Rack 2 behavior while we're still supporting both.
-      if (input = env[::Rack::RACK_INPUT]) && !input.respond_to?(:rewind)
-        env[::Rack::RACK_INPUT] = Rack::RewindableInput.new(input)
-      end
-
-      endpoint.call(_env_with_params(env, params)).to_a
+      # For performance: a frozen router keeps its root middleware from #freeze, which saves a
+      # method call on every request.
+      app = frozen? ? @root_app : @root_scope.build_around(@routing_app)
+      app ? app.call(env) : route(env)
     end
 
-    # Returns the path of the route that matches the request, as it was defined (such as
-    # "/books/:id"), or nil. Does not change the env.
+    # Adds a middleware for the routes in the current scope, or, outside any scope, for the router.
     #
-    # Used by {Hanami::Middleware::App} to choose the middleware for a request that more than one
-    # middleware scope could serve.
+    # Outside any {#scope}, the middleware runs for every request, before the router chooses a
+    # route, as Rack middleware in front of the router would. It can change the request (its path or
+    # method, for example), and the router routes the changed request.
     #
-    # @param env [Hash] a Rack env
+    # Inside a scope, the middleware runs for every route, mount and globbed route defined in the
+    # current {#scope} block, or in blocks nested in it, whether they are defined before or after
+    # this call. It runs after the route is chosen, after the middleware of enclosing scopes, and
+    # before the route's endpoint.
     #
-    # @return [String, nil]
+    # Opening a scope again, with the same path inside the same enclosing scope, adds to the same
+    # scope: its middleware runs for the routes in all its blocks. The middleware does not run for
+    # routes defined outside the scope's blocks, even if their paths start with the scope's path.
+    #
+    # The arguments are the same as for `Rack::Builder#use`. Each middleware is built once, when the
+    # router is frozen or serves its first request for a route in the scope. Add all middleware
+    # before then.
+    #
+    # @raise [FrozenError] if the router is frozen, or if the scope's middleware is already built
+    #
+    # @param middleware [Class] the middleware class
+    # @param args [Array] arguments for the middleware's `.new`
+    # @param kwargs [Hash] keyword arguments for the middleware's `.new`
+    # @param blk [Proc] a block for the middleware's `.new`
+    #
+    # @return [self]
+    #
+    # @since 3.1.0
+    # @api public
+    #
+    # @example
+    #   Hanami::Router.new do
+    #     use Rack::Head
+    #
+    #     scope "admin" do
+    #       use AdminAuthentication
+    #       get "/", to: ->(*) { [200, {}, ["Dashboard"]] }
+    #     end
+    #   end
+    def use(middleware, *args, **kwargs, &blk)
+      raise_if_frozen
+
+      @scope.use(middleware, *args, **kwargs, &blk)
+      self
+    end
+
+    # Returns the scope for routes defined now: the scope of the innermost {#scope} block, or the
+    # root scope.
+    #
+    # @return [Hanami::Router::Scope]
     #
     # @api private
-    def route_path(env)
-      # A fixed route's path is the request path. Like #fixed, treat an empty path as "/".
-      if fixed(env)
-        path_info = env[::Rack::PATH_INFO]
-        return path_info.empty? ? DEFAULT_PREFIX : path_info
-      end
-
-      variable_path = @variable[env[::Rack::REQUEST_METHOD]]&.route_path(env[::Rack::PATH_INFO])
-      return variable_path if variable_path
-
-      # A mount changes SCRIPT_NAME and PATH_INFO when it matches, so match on a copy.
-      copy = env.dup
-      @globs_and_mounts.find { |path| !path.endpoint_and_params(copy).empty? }&.route_path
+    def current_scope
+      @scope
     end
 
     # Defines a named root route (a GET route for "/")
@@ -277,8 +330,7 @@ module Hanami
     #     get "/users/:id", to: ->(*) { [200, {}, ["OK"]] }, id: /\d+/
     #   end
     def get(path, to: nil, as: nil, **constraints, &blk)
-      add_route(::Rack::GET, path, to, as, constraints, &blk)
-      add_route(::Rack::HEAD, path, to, as, constraints, &blk)
+      add_route(::Rack::GET, path, to, as, constraints, also_head: true, &blk)
     end
 
     if defined?(::Rack::QUERY)
@@ -518,13 +570,21 @@ module Hanami
     # Defines a routing scope. Routes defined in the context of a scope,
     # inherit the given path as path prefix and as a named routes prefix.
     #
-    # @param path [String] the scope path to be used as a path prefix
+    # Middleware given to {#use} inside the block runs only for the routes defined in this scope's
+    # blocks (see {#use}). Opening a scope again, with the same path inside the same scope, adds to
+    # it, so its middleware runs for the routes in all its blocks.
+    #
+    # Without a path, the block groups routes without changing their paths, and has middleware of
+    # its own: a scope without a path is never shared with another block.
+    #
+    # @param path [String, nil] the scope path to be used as a path prefix, or nil for none
     # @param as: [String, Symbol] the name prefix to use for nested routes
     # @param blk [Proc] the routes definitions withing the scope
     #
     # @since 2.0.0
     #
     # @see #path
+    # @see #use
     #
     # @example
     #   require "hanami/router"
@@ -536,17 +596,32 @@ module Hanami
     #   end
     #
     #   router.path(:v1_users) # => "/v1/users"
-    def scope(path, as: nil, &blk)
+    #
+    # @example Middleware for some of a scope's routes
+    #   Hanami::Router.new do
+    #     scope "admin" do
+    #       get "/login", to: ->(*) { ... }
+    #
+    #       scope do
+    #         use AdminAuthentication
+    #         get "/dashboard", to: ->(*) { ... }
+    #       end
+    #     end
+    #   end
+    def scope(path = nil, as: nil, &blk)
       path_prefix = @path_prefix
       name_prefix = @name_prefix
+      scope = @scope
 
       begin
-        @path_prefix = @path_prefix.join(path.to_s)
-        @name_prefix = @name_prefix.join((as || path).to_s)
+        @path_prefix = @path_prefix.join(path.to_s) if path
+        @name_prefix = @name_prefix.join((as || path).to_s) if as || path
+        @scope = new_scope(scope, path_prefix)
         instance_eval(&blk)
       ensure
         @path_prefix = path_prefix
         @name_prefix = name_prefix
+        @scope = scope
       end
     end
 
@@ -577,7 +652,7 @@ module Hanami
       path = prefixed_path(at)
       prefix = Segment.fabricate(path, **constraints)
 
-      @globs_and_mounts << MountedPath.new(prefix, @resolver.call(path, app))
+      @globs_and_mounts << MountedPath.new(prefix, @resolver.call(path, app), @scope)
       @routes << Route.new(http_method: "*", path:, to: app, constraints:)
     end
 
@@ -753,9 +828,10 @@ module Hanami
       require "hanami/router/recognized_route"
 
       env = env_for(env, params, options)
-      endpoint, params = lookup(env)
+      match = lookup(env)
+      match&.enter(env)
 
-      RecognizedRoute.new(endpoint, _env_with_params(env, params))
+      RecognizedRoute.new(match&.endpoint, _env_with_params(env, match&.params))
     end
 
     # @since 2.0.0
@@ -779,8 +855,8 @@ module Hanami
     # @api private
     def globbed_or_mounted(env)
       @globs_and_mounts.each do |path|
-        result = path.endpoint_and_params(env)
-        return result unless result.empty?
+        match = path.match(env)
+        return match if match
       end
 
       nil
@@ -954,38 +1030,216 @@ module Hanami
       [HTTP_STATUS_NOT_FOUND, {::Rack::CONTENT_LENGTH => HTTP_BODY_NOT_FOUND_LENGTH}, [HTTP_BODY_NOT_FOUND]]
     }
 
+    # Routes the request: matches the route, and then runs the middleware of the route's scopes and
+    # its endpoint, at the end of the root middleware chain (see {#call}).
+    #
+    # @api private
+    def route(env)
+      match = lookup(env) || unrouted(env)
+
+      # For performance: a route without scope middleware (all routes, in many apps) skips the env
+      # changes that middleware needs (see #call_middleware), so it costs no more than in a router
+      # without middleware.
+      return call_endpoint(env, match) unless (app = match.scope.app)
+
+      call_middleware(app, env, match)
+    end
+
+    # Returns the {Match} for the request, or nil. Does not change the env.
+    #
     # @since 2.0.0
     # @api private
     def lookup(env)
-      endpoint = fixed(env)
-
-      return [endpoint, {}] if endpoint
-
-      variable(env) || globbed_or_mounted(env)
+      fixed(env) || variable(env) || globbed_or_mounted(env)
     end
 
+    # Returns the {Match} for a request that matches no route. It runs the middleware of the
+    # deepest scope whose path matches the request's path on whole segments, as a mount matches, or
+    # else of the root scope.
+    #
+    # This keeps middleware that guards a scope, such as an authentication redirect, working for
+    # every path in the scope, so that responses for unknown paths look the same as for known ones.
+    # Middleware of the root scope, such as error pages and static files, runs for every request.
+    #
+    # @api private
+    def unrouted(env)
+      matches = unrouted_matches
+      return @unrouted_root_match if matches.empty?
+
+      path_info = env[::Rack::PATH_INFO]
+      encoded = path_info.include?("%") || path_info.include?("+")
+
+      # For performance in apps with many scopes: check only the scopes that could match, rather
+      # than every scope in turn, for each request that matches no route (every 404 and 405). A
+      # scope with a fixed path can only match a path that starts with the same first segment, so
+      # check just those scopes (and the scopes with patterns). An encoded path's first segment may
+      # be written differently, so check it against every scope.
+      unless encoded
+        matches = @unrouted_by_segment.fetch(first_segment(path_info), @unrouted_patterns)
+      end
+
+      found = matches.find { |match| match.scope.contains_path?(path_info, encoded) }
+      found || @unrouted_root_match
+    end
+
+    # Returns a match for each scope that {#unrouted} may choose: those with their own middleware
+    # and a path, deepest first. For performance, the matches are built once, so that requests that
+    # match no route do not each allocate one.
+    #
+    # Of two scopes with paths of the same depth, the one nested inside more scopes comes first. So
+    # a scope inside another at the same path (as Hanami opens for a resource's collection routes)
+    # wins over the outer one, as it would for a deeper path.
+    #
+    # @api private
+    def unrouted_matches
+      return @unrouted_matches if frozen?
+
+      @unrouted_matches = @root_scope.each_scope.select(&:serves_unrouted_requests?)
+        .sort_by.with_index { |scope, index| [-scope.depth, -scope.nesting, index] }
+        .map { |scope| Match.new(nil, nil, scope).freeze }
+        .freeze
+
+      index_unrouted_matches
+      @unrouted_matches
+    end
+
+    # Groups the matches from {#unrouted_matches} by first path segment, so that {#unrouted} checks
+    # only the scopes that could match a request's path. This is for performance in apps with many
+    # scopes.
+    #
+    # For each first segment of a fixed scope path, stores the matches to check for a request path
+    # with that first segment: the fixed scopes with that segment, and every scope with a pattern,
+    # in the same order as {#unrouted_matches}. Other request paths check only the scopes with
+    # patterns.
+    #
+    # @api private
+    def index_unrouted_matches
+      fixed, @unrouted_patterns = @unrouted_matches.partition { |match| match.scope.fixed_path? }
+      @unrouted_patterns.freeze
+
+      segments = fixed.map { |match| first_segment(match.scope.path) }.uniq
+      @unrouted_by_segment = segments.to_h { |segment|
+        matches = @unrouted_matches.select { |match|
+          !match.scope.fixed_path? || first_segment(match.scope.path) == segment
+        }
+        [segment, matches.freeze]
+      }.freeze
+    end
+
+    # Returns the first segment of a path, without slashes: "admin" for "/admin/users".
+    #
+    # @api private
+    def first_segment(path)
+      path[1, (path.index("/", 1) || path.length) - 1]
+    end
+
+    # Calls the outermost middleware chain for the match, with the match in the env for the chains
+    # to read (see {ROUTE_MATCH} for why it goes in the env).
+    #
+    # A router mounted inside this one, or called by its middleware, puts its own match in the same
+    # env. Restore this router's match when the call returns, so that middleware calling the next
+    # app again (such as one that retries) still reaches this router's route, through all its
+    # middleware.
+    #
+    # @api private
+    def call_middleware(app, env, match)
+      previous_match = env[ROUTE_MATCH]
+      env[ROUTE_MATCH] = match
+
+      app.call(env)
+    ensure
+      env[ROUTE_MATCH] = previous_match
+    end
+
+    # Calls the endpoint of the route that matched, at the end of the middleware chain.
+    #
+    # Only scopes call this, through the method object that #initialize gives the root scope
+    # (`method(:dispatch)`), and that each scope passes on to the scopes inside it. The scopes
+    # build their middleware chains themselves, and each chain ends by calling this. Giving the
+    # scopes just this method, rather than the whole router, means a scope needs to know nothing
+    # about the router except how to reach the endpoint.
+    #
+    # Middleware cannot change the route, so it cannot change the request's method to one the route
+    # does not take either. Most often this is Rack::MethodOverride in a scope's middleware, which
+    # acts after routing. The router responds as not allowed, rather than call an endpoint with a
+    # method it was not matched for. A mount takes any method, so a mounted app routes the changed
+    # request itself.
+    #
+    # @api private
+    def dispatch(env, match)
+      if match.endpoint && !match.accepts_method?(env[::Rack::REQUEST_METHOD])
+        return @not_allowed.call(env, match.http_methods)
+      end
+
+      call_endpoint(env, match)
+    end
+
+    # Calls the matched route's endpoint, or, for a request that matched no route, responds as not
+    # allowed or not found.
+    #
+    # @api private
+    def call_endpoint(env, match)
+      endpoint = match.endpoint
+      return not_allowed(env) || not_found(env) unless endpoint
+
+      match.enter(env)
+
+      # Rack 3 no longer requires "rack.input" to be rewindable. Force input to be rewindable to
+      # maintain Rack 2 behavior while we're still supporting both.
+      if (input = env[::Rack::RACK_INPUT]) && !input.respond_to?(:rewind)
+        env[::Rack::RACK_INPUT] = Rack::RewindableInput.new(input)
+      end
+
+      endpoint.call(_env_with_params(env, match.params)).to_a
+    end
+
+    # Returns the scope for a {#scope} block inside the given one: the scope opened before with the
+    # same path, or a new one. A block that does not change the path gets a new scope.
+    #
+    # @api private
+    def new_scope(parent, outer_prefix)
+      path = @path_prefix.to_s
+      parent.child(path == outer_prefix.to_s ? nil : path)
+    end
+
+    # Adds a route, and with `also_head: true`, the matching HEAD route, which shares its endpoint.
+    #
     # @since 2.0.0
     # @api private
-    def add_route(http_method, path, to, as, constraints, &blk)
+    def add_route(http_method, path, to, as, constraints, also_head: false, &blk)
       raise_if_frozen
 
       path = prefixed_path(path)
       endpoint = resolve_endpoint(path, to, blk)
+      http_methods = (also_head ? [http_method, ::Rack::HEAD] : [http_method]).freeze
 
+      add_route_to_tables(http_methods, path, endpoint, constraints)
+
+      as = prefixed_name(as) if as
+      add_named_route(path, as) if as
+
+      http_methods.each do |m|
+        @routes << Route.new(http_method: m, path:, to: to || endpoint, as:, constraints:, blk:)
+      end
+    end
+
+    # Adds a route to the routing tables (fixed, variable, or globbed), for each of the given
+    # methods.
+    #
+    # @api private
+    def add_route_to_tables(http_methods, path, endpoint, constraints)
       if globbed?(path)
-        add_globbed_route(http_method, path, endpoint, constraints)
+        http_methods.each { |m| add_globbed_route(m, http_methods, path, endpoint, constraints) }
       elsif variable?(path)
-        add_variable_route(http_method, path, endpoint, constraints)
+        # The match for the route, without params. Each request gets a copy with its own params.
+        route = Match.new(endpoint, nil, @scope, http_methods).freeze
+        http_methods.each { |m| add_variable_route(m, path, route, constraints) }
       else
-        add_fixed_route(http_method, path, endpoint)
+        # Each request that matches a fixed route gets this same match. This is for performance:
+        # matching a fixed route, the commonest kind, allocates nothing.
+        match = Match.new(endpoint, EMPTY_HASH, @scope, http_methods).freeze
+        http_methods.each { |m| add_fixed_route(m, path, match) }
       end
-
-      if as
-        as = prefixed_name(as)
-        add_named_route(path, as)
-      end
-
-      @routes << Route.new(http_method:, path:, to: to || endpoint, as:, constraints:, blk:)
     end
 
     # @since 2.0.0
@@ -999,22 +1253,24 @@ module Hanami
 
     # @since 2.0.0
     # @api private
-    def add_globbed_route(http_method, path, to, constraints)
-      @globs_and_mounts << GlobbedPath.new(http_method, Segment.fabricate(path, **constraints), to)
+    def add_globbed_route(http_method, http_methods, path, to, constraints)
+      @globs_and_mounts << GlobbedPath.new(
+        http_method, Segment.fabricate(path, **constraints), to, @scope, http_methods
+      )
     end
 
     # @since 2.0.0
     # @api private
-    def add_variable_route(http_method, path, to, constraints)
+    def add_variable_route(http_method, path, route, constraints)
       @variable[http_method] ||= Trie.new
-      @variable[http_method].add(path, to, constraints)
+      @variable[http_method].add(path, route, constraints)
     end
 
     # @since 2.0.0
     # @api private
-    def add_fixed_route(http_method, path, to)
+    def add_fixed_route(http_method, path, match)
       @fixed[http_method] ||= {}
-      @fixed[http_method][path] = to
+      @fixed[http_method][path] = match
     end
 
     # @since 2.0.0
@@ -1101,14 +1357,53 @@ module Hanami
       Redirect.new(destination, code, ->(*) { [code, {HTTP_HEADER_LOCATION => destination}, [body]] })
     end
 
+    # Sets the params for the endpoint: those from earlier middleware (such as a body parser), then
+    # those from the form body, the query string and the path, with symbol keys.
+    #
     # @api private
-    def _env_with_params(env, params)
-      params ||= {}
-      env[PARAMS] ||= {}
+    def _env_with_params(env, params) # rubocop:disable Metrics/PerceivedComplexity
+      return _merge_env_params(env, params) if env[PARAMS]
 
+      query_string = env[::Rack::QUERY_STRING]
+      no_query = query_string.nil? || query_string.empty?
+
+      # For performance: most requests have no query string and no body, so only the path params
+      # count, and there is nothing to parse or merge. Parsing and merging would otherwise cost more
+      # than routing the request. A request without a content type has no form body, so skip even
+      # looking for one.
+      body = no_query && env[CONTENT_TYPE].nil? ? EMPTY_HASH : _form_urlencoded_body(env)
+
+      env[PARAMS] =
+        if no_query && body.equal?(EMPTY_HASH)
+          params.nil? || params.empty? ? {} : Params.deep_symbolize(params)
+        else
+          _request_params(body, query_string, params)
+        end
+
+      env
+    end
+
+    # Returns the params from the form body, the query string and the path, with symbol keys.
+    #
+    # @api private
+    def _request_params(body, query_string, params)
+      # For performance in requests with a query string or form body: the parsed query and body are
+      # new hashes, so merge into them, rather than into an empty hash that would then be copied
+      # again to symbolize its keys.
+      query = ::Rack::Utils.parse_nested_query(query_string)
+      request_params = body.equal?(EMPTY_HASH) ? query : body.merge!(query)
+      request_params.merge!(params) if params
+
+      Params.deep_symbolize(request_params)
+    end
+
+    # Merges the request's params into the params from earlier middleware.
+    #
+    # @api private
+    def _merge_env_params(env, params)
       env[PARAMS].merge!(_form_urlencoded_body(env))
       env[PARAMS].merge!(::Rack::Utils.parse_nested_query(env[::Rack::QUERY_STRING]))
-      env[PARAMS].merge!(params)
+      env[PARAMS].merge!(params) if params
       env[PARAMS] = Params.deep_symbolize(env[PARAMS])
 
       env
