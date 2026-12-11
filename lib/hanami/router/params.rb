@@ -67,6 +67,9 @@ module Hanami
       #
       # Rack 3.1 and later mark all of these with the `Rack::BadRequest` module.
       #
+      # The router also uses these to leave out a query string or form body it cannot parse when it
+      # builds `env["router.params"]`.
+      #
       # @api private
       PARSING_ERRORS =
         if defined?(::Rack::BadRequest)
@@ -82,7 +85,6 @@ module Hanami
             (::Rack::Multipart::Error if defined?(::Rack::Multipart::Error))
           ].compact
         end.freeze
-      private_constant :PARSING_ERRORS
 
       # @api private
       EMPTY_PARAMS = {}.freeze
