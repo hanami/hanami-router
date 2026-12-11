@@ -33,9 +33,36 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
     post "/sign_in", to: "sessions.create"
   end
   ```
+- Populate `env["router.path_params"]`, holding only the params from the request path, with symbol keys. Unlike `env["router.params"]`, it never holds params from the query string or body. This allows you to distinguish a path param (which should take precedence) from a query or body param of the same name. Also add `RecognizedRoute#path_params`. (@timriley in #318)
+- Add `path_params`, `query_params` and `body_params` to block endpoints, to read each source of params on its own. The query string and body are parsed only when first asked for. (@timriley in #318)
+
+  ```ruby
+  patch "/books/:id" do
+    path_params  # => {id: "1"}
+    query_params # => {page: "2"}
+    body_params  # => {title: "Dune"}
+  end
+  ```
+- Add `Hanami::Router::Params`, to give any endpoint the same params as block endpoints: `#path`, `#query`, `#body`, and all of them merged with `#to_h` and `#[]`. The query string and body are parsed only when first asked for. If they cannot be parsed, it raises `Hanami::Router::ParamsParsingError`. (@timriley in #318)
+
+  ```ruby
+  patch "/books/:id", to: ->(env) {
+    params = Hanami::Router::Params.new(env)
+    params.path  # => {id: "1"}
+    params.query # => {page: "2"}
+    params.body  # => {title: "Dune"}
+    params[:id]  # => "1"
+    # ...
+  }
+  ```
 
 ### Changed
 
+- In block endpoints, `params` now gives body params priority over query string params of the same name. Path params still have priority over both. (@timriley in #318)
+
+  This is the same order as in Hanami actions, Rack (`Rack::Request#params`), Rails, and Sinatra. The old order (query string over body) came only from the order the router merged them in. The body is also the more deliberate input: it holds what the client chose to submit, while anyone can add params to a URL's query string, such as in a link or a form's `action`.
+- In block endpoints, `params` now includes the fields and files from a multipart form body, so file uploads work out of the box, without a body parser. (@timriley, see #296)
+- In block endpoints, return 400 Bad Request when the request body can't be parsed for `params`. (@timriley in #318)
 - Skip parsing params for requests with no query string or form body. This makes routing these requests up to a third faster. (@timriley in #316)
 
 ### Deprecated

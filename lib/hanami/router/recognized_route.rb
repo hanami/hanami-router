@@ -67,6 +67,18 @@ module Hanami
         @env[Router::PARAMS]
       end
 
+      # Returns the route's path params only, without any params from the query string or body.
+      #
+      # @return [Hash]
+      #
+      # @see Router::PATH_PARAMS
+      #
+      # @since 3.1.0
+      # @api public
+      def path_params
+        @env[Router::PATH_PARAMS]
+      end
+
       # Returns the route's endpoint object.
       #
       # Returns nil if the route is a {#redirect? redirect}.

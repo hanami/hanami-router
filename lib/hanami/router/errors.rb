@@ -67,6 +67,18 @@ module Hanami
       end
     end
 
+    # Error raised when the params of a request cannot be parsed, such as from a malformed query
+    # string or request body.
+    #
+    # A block endpoint rescues this error and returns a 400 Bad Request response.
+    #
+    # @see Hanami::Router::Block::Context#params
+    #
+    # @since 3.1.0
+    # @api public
+    class ParamsParsingError < Error
+    end
+
     # Error raised when a recognized route is called but has no callable endpoint.
     #
     # @see Hanami::Router#recognize
