@@ -138,5 +138,32 @@ RSpec.describe "Block params" do
       expect(status).to eq(400)
       expect(body).to eq("Bad Request")
     end
+
+    def call_with_query(app, path, query_string, **options)
+      env = Rack::MockRequest.env_for(path, **options)
+      env["QUERY_STRING"] = query_string
+      status, _, body = app.call(env)
+      [status, body.join]
+    end
+
+    it "returns 400 Bad Request for a query string with conflicting param types" do
+      expect(call_with_query(router, "/books/1", "a=1&a[b]=2")).to eq([400, "Bad Request"])
+    end
+
+    it "returns 400 Bad Request for a query param key that is not valid UTF-8" do
+      expect(call_with_query(router, "/books/1", "%ff=1")).to eq([400, "Bad Request"])
+    end
+
+    it "returns 400 Bad Request for a form body that cannot be parsed" do
+      status, body = call(
+        router,
+        "/books/1",
+        method: "PATCH",
+        "CONTENT_TYPE" => "application/x-www-form-urlencoded",
+        input: "a=1&a[b]=2"
+      )
+
+      expect([status, body]).to eq([400, "Bad Request"])
+    end
   end
 end

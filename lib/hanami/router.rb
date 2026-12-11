@@ -1411,7 +1411,7 @@ module Hanami
           # keep the two hashes apart.
           path_params ? path_params.dup : {}
         else
-          _request_params(body, query_string, params)
+          _request_params(env, body, query_string, params)
         end
 
       env
@@ -1441,29 +1441,61 @@ module Hanami
     # Returns the params from the form body, the query string and the path, with symbol keys.
     #
     # @api private
-    def _request_params(body, query_string, params)
+    def _request_params(env, body, query_string, params)
       # For performance in requests with a query string or form body: the parsed query and body are
       # new hashes, so merge into them, rather than into an empty hash that would then be copied
       # again to symbolize its keys.
-      query = ::Rack::Utils.parse_nested_query(query_string)
+      query = _parse_query(query_string)
       request_params = body.equal?(EMPTY_HASH) ? query : body.merge!(query)
       request_params.merge!(params) if params
 
       Params.deep_symbolize(request_params)
+    rescue EncodingError
+      # The merges above changed the parsed body and query, so parse them again. This is rare.
+      _merge_valid_params(_form_urlencoded_body(env), _parse_query(query_string), params)
     end
 
     # Merges the request's params into the params from earlier middleware.
     #
     # @api private
     def _merge_env_params(env, params)
-      env[PARAMS].merge!(_form_urlencoded_body(env))
-      env[PARAMS].merge!(::Rack::Utils.parse_nested_query(env[::Rack::QUERY_STRING]))
-      env[PARAMS].merge!(params) if params
-      env[PARAMS] = Params.deep_symbolize(env[PARAMS])
+      # Merge into a copy, and leave the earlier params unchanged. They may be frozen or shared, and
+      # if a key is not valid UTF-8, they must be merged again on their own (see
+      # #_merge_valid_params).
+      earlier = env[PARAMS]
+      body = _form_urlencoded_body(env)
+      query = _parse_query(env[::Rack::QUERY_STRING])
+
+      request_params = earlier.merge(body).merge!(query)
+      request_params.merge!(params) if params
+
+      env[PARAMS] =
+        begin
+          Params.deep_symbolize(request_params)
+        rescue EncodingError
+          _merge_valid_params(earlier, body, query, params)
+        end
 
       env
     end
 
+    # Returns the params from a query string, or an empty hash if Rack cannot parse it.
+    #
+    # The router does not need the query string to route a request, so a query string it cannot
+    # parse should not stop the request from reaching its endpoint. The endpoint can then parse the
+    # query string itself (such as with {Params}, which raises {ParamsParsingError}) and decide how
+    # to respond. Raising here instead would give an error before any endpoint could handle it.
+    #
+    # @api private
+    def _parse_query(query_string)
+      ::Rack::Utils.parse_nested_query(query_string)
+    rescue *Params::PARSING_ERRORS
+      {}
+    end
+
+    # Returns the params from a form body. Like {#_parse_query}, returns an empty hash if Rack
+    # cannot parse it.
+    #
     # @api private
     def _form_urlencoded_body(env)
       return EMPTY_HASH if env.key?(ROUTER_PARSED_BODY)
@@ -1471,9 +1503,13 @@ module Hanami
       return EMPTY_HASH unless (input = env[::Rack::RACK_INPUT])
 
       input.rewind
-      body = ::Rack::Utils.parse_nested_query(input.read)
-      input.rewind # leave the stream readable for downstream consumers
-      body
+      begin
+        ::Rack::Utils.parse_nested_query(input.read)
+      rescue *Params::PARSING_ERRORS
+        EMPTY_HASH
+      ensure
+        input.rewind # leave the stream readable for downstream consumers
+      end
     end
 
     # @api private
@@ -1484,6 +1520,24 @@ module Hanami
       content_type = content_type.downcase
       content_type == FORM_URLENCODED_MEDIA_TYPE ||
         content_type.start_with?(FORM_URLENCODED_MEDIA_TYPE_PREFIX)
+    end
+
+    # Merges the params from each of the given sources (such as the form body, the query string and
+    # the path), with symbol keys. The params from later sources take priority.
+    #
+    # Leaves out the params from any source with a key that is not valid UTF-8, since that key
+    # cannot become a symbol. As with {#_parse_query}, this lets the request reach its endpoint,
+    # which can then decide how to handle the bad key.
+    #
+    # @api private
+    def _merge_valid_params(*param_sources)
+      param_sources.each_with_object({}) do |params, result|
+        next if params.nil? || params.empty?
+
+        result.merge!(Params.deep_symbolize(params))
+      rescue EncodingError
+        next
+      end
     end
 
     # @since 2.0.0

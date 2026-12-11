@@ -62,7 +62,7 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 
   This is the same order as in Hanami actions, Rack (`Rack::Request#params`), Rails, and Sinatra. The old order (query string over body) came only from the order the router merged them in. The body is also the more deliberate input: it holds what the client chose to submit, while anyone can add params to a URL's query string, such as in a link or a form's `action`.
 - In block endpoints, `params` now includes the fields and files from a multipart form body, so file uploads work out of the box, without a body parser. (@timriley in #318)
-- In block endpoints, return 400 Bad Request when a multipart request body can't be parsed for `params`. (@timriley in #318)
+- In block endpoints, return 400 Bad Request when the query string or request body can't be parsed for `params`. (@timriley in #318)
 - Skip parsing params for requests with no query string or form body. This makes routing these requests up to a third faster. (@timriley in #316)
 
 ### Deprecated
@@ -72,6 +72,12 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 - Remove the separate layer in front of the router that ran the middleware from `use` in Hanami routes (`Hanami::Middleware::App`). The router now runs this middleware itself. Upgrade hanami to v3.1 along with hanami-router. (@timriley in #316)
 
 ### Fixed
+
+- When the router can't parse a request's query string or form body (such as `?a=1&a[b]=2`, `?q=%zz`, or a key that is not valid UTF-8 like `?%ff=1`), leave it out of `env["router.params"]` instead of raising an error. Before, the router raised the error before calling the endpoint, which gave a 500. Now the endpoint is called and can handle the error itself. (@timriley in #319)
+
+  Block endpoints respond with 400 Bad Request when they read `params`, `query_params` or `body_params`. Other endpoints can use `Hanami::Router::Params`, which raises `Hanami::Router::ParamsParsingError` for params it can't parse.
+
+  When using the router in a full Hanami app, Hanami actions already respond with 400 Bad Request, or run your `config.handle_exception` handler for `Hanami::Action::ParamsParsingError`.
 
 ### Security
 

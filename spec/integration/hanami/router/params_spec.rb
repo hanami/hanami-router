@@ -192,6 +192,106 @@ RSpec.describe "Params" do
     end
   end
 
+  # The router leaves out a part it cannot parse, rather than raise an error before the endpoint
+  # runs. The endpoint can then parse that part itself and decide how to respond.
+  context "unparseable query string" do
+    it "leaves out a query string with conflicting param types" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH")
+      env["QUERY_STRING"] = "a=1&a[b]=2"
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(id: "23")
+    end
+
+    it "leaves out a query string with invalid percent-encoding" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH")
+      env["QUERY_STRING"] = "q=%zz"
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(id: "23")
+    end
+
+    it "leaves out a query string with params nested too deep" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH")
+      env["QUERY_STRING"] = "#{"a" + "[a]" * 200}=1"
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(id: "23")
+    end
+
+    it "leaves out a query string with a key that is not valid UTF-8" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH")
+      env["QUERY_STRING"] = "%ff=1"
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(id: "23")
+    end
+
+    it "keeps the form body" do
+      env = Rack::MockRequest.env_for("/submit", method: "POST", params: {name: "Hanami"})
+      env["QUERY_STRING"] = "a=1&a[b]=2"
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(name: "Hanami")
+    end
+
+    it "keeps the form body and path params when a query key is not valid UTF-8" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH", params: {name: "Hanami"})
+      env["QUERY_STRING"] = "%ff=1"
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(name: "Hanami", id: "23")
+    end
+
+    it "keeps params set before routing" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH")
+      env["router.params"] = {"name" => "Hanami"}
+      env["QUERY_STRING"] = "%ff=1"
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(name: "Hanami", id: "23")
+    end
+  end
+
+  context "unparseable form body" do
+    def form_env(body, path: "/submit")
+      Rack::MockRequest.env_for(
+        path,
+        method: "POST",
+        input: body,
+        "CONTENT_TYPE" => "application/x-www-form-urlencoded"
+      )
+    end
+
+    it "leaves out a form body with conflicting param types" do
+      env = form_env("a=1&a[b]=2")
+      subject.call(env)
+
+      expect(env["router.params"]).to eq({})
+    end
+
+    it "leaves out a form body with a key that is not valid UTF-8" do
+      env = form_env("%ff=1")
+      subject.call(env)
+
+      expect(env["router.params"]).to eq({})
+    end
+
+    it "keeps the query string" do
+      env = form_env("q=%zz", path: "/submit?from=ui")
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(from: "ui")
+    end
+
+    it "leaves 'rack.input' readable" do
+      env = form_env("q=%zz")
+      subject.call(env)
+
+      expect(env["rack.input"].read).to eq("q=%zz")
+    end
+  end
+
   context "priority" do
     it "gives first level priority to path variables" do
       expected = "23"
@@ -207,6 +307,31 @@ RSpec.describe "Params" do
       subject.call(env)
 
       expect(env["router.params"]).to eq(id: expected)
+    end
+
+    # When a key is not valid UTF-8, the router merges the params from each source on its own,
+    # leaving out the source with the bad key. This must keep the same priority.
+    context "when the params from one source are left out" do
+      it "gives path params priority over the form body" do
+        env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH", params: {id: "2", title: "Dune"})
+        env["QUERY_STRING"] = "%ff=1"
+        subject.call(env)
+
+        expect(env["router.params"]).to eq(id: "23", title: "Dune")
+      end
+
+      it "gives query string params priority over params set before routing" do
+        env = Rack::MockRequest.env_for(
+          "/user/23/update?title=Query",
+          method: "PATCH",
+          input: "%ff=1",
+          "CONTENT_TYPE" => "application/x-www-form-urlencoded"
+        )
+        env["router.params"] = {"title" => "Earlier", "page" => "1", "id" => "2"}
+        subject.call(env)
+
+        expect(env["router.params"]).to eq(title: "Query", page: "1", id: "23")
+      end
     end
   end
 
