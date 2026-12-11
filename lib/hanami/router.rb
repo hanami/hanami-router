@@ -997,6 +997,25 @@ module Hanami
     # @api private
     PARAMS = "router.params"
 
+    # Rack env key for the path params of the current request, with symbol keys.
+    #
+    # Unlike {PARAMS}, this holds only the params from the request path: route variables, globs,
+    # and variables in the prefix of a mounted app or nested router. It never holds params from the
+    # query string or the request body, so it tells apart a path param from a query or body param
+    # of the same name.
+    #
+    # @example
+    #   router = Hanami::Router.new do
+    #     get "/books/:id", to: ->(env) { [200, {}, [env["router.path_params"].inspect]] }
+    #   end
+    #
+    #   # GET /books/1?id=2
+    #   # => {id: "1"}
+    #
+    # @since 3.1.0
+    # @api public
+    PATH_PARAMS = "router.path_params"
+
     # @api private
     CONTENT_TYPE = "CONTENT_TYPE"
 
@@ -1369,6 +1388,8 @@ module Hanami
     #
     # @api private
     def _env_with_params(env, params) # rubocop:disable Metrics/PerceivedComplexity
+      _set_path_params(env, params)
+
       return _merge_env_params(env, params) if env[PARAMS]
 
       query_string = env[::Rack::QUERY_STRING]
@@ -1388,6 +1409,26 @@ module Hanami
         end
 
       env
+    end
+
+    # Sets the path params for the endpoint, with symbol keys.
+    #
+    # A mounted app or nested router routes the request again, with its own path params. Add these
+    # to the path params from the outer router, so a param in a mount prefix (such as
+    # `/stations/:station_id`) and a param in the inner route (such as `:id`) are both present.
+    #
+    # @api private
+    def _set_path_params(env, params)
+      existing = env[PATH_PARAMS]
+
+      env[PATH_PARAMS] =
+        if params.nil? || params.empty?
+          existing || {}
+        elsif existing
+          existing.merge(Params.deep_symbolize(params))
+        else
+          Params.deep_symbolize(params)
+        end
     end
 
     # Returns the params from the form body, the query string and the path, with symbol keys.
