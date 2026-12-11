@@ -5,44 +5,49 @@
 # Each example here is a request that once reached a route without the middleware of the route's
 # scope. The examples check only what a client and the app can see: the status, and which
 # middleware ran before the endpoint.
+#
+# Middleware is given to `use` inside the scope it belongs to. `Chain::Tag` records its name, and
+# `Chain::Deny` responds with 401 and its name, without calling the endpoint.
 
 require "rack/files"
+require "rack/method_override"
 
 RSpec.describe "Scoped middleware security" do
   include RSpec::Support::MiddlewareChains
 
   describe "percent-encoded paths and mount boundaries" do
-    # Each endpoint responds with the name of the scope it belongs to.
-    let(:routes) do
+    # Each endpoint responds with the name of the scope it belongs to, and each scope uses the given
+    # middleware with its own name.
+    #
+    # The "admin/panel" scope is beside the "admin" scope, not inside it, so that its own middleware
+    # is the one that denies requests for it.
+    def routes_with(middleware) # rubocop:disable Metrics/AbcSize
       ep = method(:endpoint)
       files = Rack::Files.new(__dir__)
       file_server = ->(env) { files.call(env).tap { |res| res[2] = ["private chain=#{env["test.chain"].join(",")}"] if res[0] == 200 } }
 
       proc do
         scope "admin" do
+          use middleware, "/admin"
           get "/dashboard", to: ep.("admin")
           get "/users/:id", to: ep.("admin")
           get "/files/*path", to: ep.("admin")
-          mount ep.("admin/panel"), at: "/panel"
         end
 
-        scope("stations/:id") { mount ep.("stations/:id"), at: "/panel" }
-        scope("private") { mount file_server, at: "/" }
-        scope("api") { scope("v1") { mount ep.("api/v1"), at: "/" } }
-        scope("a b") { mount ep.("a b"), at: "/" }
-        scope("café") { mount ep.("café"), at: "/" }
-
-        mount ep.("sidekiq"), at: "/sidekiq"
+        scope("admin/panel") { use middleware, "/admin/panel"; mount ep.("admin/panel"), at: "/" }
+        scope("stations/:id") do
+          use middleware, "/stations/:id"
+          mount ep.("stations/:id"), at: "/panel"
+        end
+        scope("private") { use middleware, "/private"; mount file_server, at: "/" }
+        scope("api") { scope("v1") { use middleware, "/api/v1"; mount ep.("api/v1"), at: "/" } }
+        scope("a b") { use middleware, "/a b"; mount ep.("a b"), at: "/" }
+        scope("café") { use middleware, "/café"; mount ep.("café"), at: "/" }
+        scope("sidekiq") { use middleware, "/sidekiq"; mount ep.("sidekiq"), at: "/" }
       end
     end
 
-    let(:scopes) { %w[/admin /admin/panel /stations/:id /private /api /api/v1 /a\ b /café /sidekiq] }
-
-    # Each scope's middleware denies the request, and responds with the scope's name. The mapping is
-    # not cumulative, so the deepest scope's middleware responds.
-    let(:app) do
-      Hanami::Middleware::App.new(Hanami::Router.new(&routes), scopes.to_h { |scope| [scope, deny(scope)] }.merge("/" => []))
-    end
+    let(:app) { build(&routes_with(Chain::Deny)) }
 
     # The name of the scope whose middleware denied the request, or nil if none did.
     def denied_by(path)
@@ -88,7 +93,7 @@ RSpec.describe "Scoped middleware security" do
     end
 
     it "runs the middleware of the endpoint's scope for every path variant that reaches a route" do
-      tagged = build(scopes.to_h { |scope| [scope, tag(scope)] }.merge("/" => []), &routes)
+      tagged = build(&routes_with(Chain::Tag))
       file = File.basename(__FILE__)
 
       reachable = [
@@ -122,9 +127,10 @@ RSpec.describe "Scoped middleware security" do
   describe "scopes that compete for a request" do
     it "runs a variable scope's middleware for its route, when a fixed scope also matches the path" do
       ep = method(:endpoint)
-      app = build({"/" => tag("/"), "/api" => tag("/api"), "/:locale" => deny("/:locale")}) do
-        scope("api") { get "/x", to: ep.("API") }
-        scope(":locale") { get "/admin", to: ep.("PRIVATE") }
+      app = build do
+        use Chain::Tag, "/"
+        scope("api") { use Chain::Tag, "/api"; get "/x", to: ep.("API") }
+        scope(":locale") { use Chain::Deny, "/:locale"; get "/admin", to: ep.("PRIVATE") }
       end
 
       expect(call(app, "/api/admin")).to eq [401, "DENIED /:locale chain=/"]
@@ -134,9 +140,10 @@ RSpec.describe "Scoped middleware security" do
 
     it "runs a variable scope's middleware for its mount, when a fixed scope also matches the path" do
       ep = method(:endpoint)
-      app = build({"/" => tag("/"), "/api" => tag("/api"), "/:locale" => deny("/:locale")}) do
-        scope("api") { get "/x", to: ep.("API") }
-        scope(":locale") { mount ep.("PRIVATE"), at: "/" }
+      app = build do
+        use Chain::Tag, "/"
+        scope("api") { use Chain::Tag, "/api"; get "/x", to: ep.("API") }
+        scope(":locale") { use Chain::Deny, "/:locale"; mount ep.("PRIVATE"), at: "/" }
       end
 
       expect(call(app, "/api/admin")).to eq [401, "DENIED /:locale chain=/"]
@@ -146,9 +153,10 @@ RSpec.describe "Scoped middleware security" do
 
     it "runs a variable scope's middleware when a fixed scope's path is a dead end" do
       ep = method(:endpoint)
-      app = build({"/" => tag("/"), "/api/x" => tag("/api/x"), "/:locale" => deny("/:locale")}) do
-        scope("api/x") { get "/", to: ep.("API_X") }
-        scope(":locale") { get "/y", to: ep.("PRIVATE") }
+      app = build do
+        use Chain::Tag, "/"
+        scope("api/x") { use Chain::Tag, "/api/x"; get "/", to: ep.("API_X") }
+        scope(":locale") { use Chain::Deny, "/:locale"; get "/y", to: ep.("PRIVATE") }
       end
 
       expect(call(app, "/api/y")).to eq [401, "DENIED /:locale chain=/"]
@@ -156,13 +164,12 @@ RSpec.describe "Scoped middleware security" do
     end
 
     describe "mounts and globs in sibling scopes" do
-      let(:stacks) { {"/" => tag("/"), "/:locale" => deny("/:locale"), "/public" => tag("/public")} }
-
       it "runs the variable scope's middleware when its mount, defined first, serves the fixed scope's path" do
         ep = method(:endpoint)
-        app = build(stacks) do
-          scope(":locale") { mount ep.("PRIVATE"), at: "/" }
-          scope("public") { mount ep.("PUBLIC"), at: "/" }
+        app = build do
+          use Chain::Tag, "/"
+          scope(":locale") { use Chain::Deny, "/:locale"; mount ep.("PRIVATE"), at: "/" }
+          scope("public") { use Chain::Tag, "/public"; mount ep.("PUBLIC"), at: "/" }
         end
 
         expect(call(app, "/public/x")).to eq [401, "DENIED /:locale chain=/"]
@@ -171,9 +178,10 @@ RSpec.describe "Scoped middleware security" do
 
       it "runs the variable scope's middleware when its glob, defined first, serves the fixed scope's path" do
         ep = method(:endpoint)
-        app = build(stacks) do
-          scope(":locale") { get "/*rest", to: ep.("PRIVATE") }
-          scope("public") { get "/*rest", to: ep.("PUBLIC") }
+        app = build do
+          use Chain::Tag, "/"
+          scope(":locale") { use Chain::Deny, "/:locale"; get "/*rest", to: ep.("PRIVATE") }
+          scope("public") { use Chain::Tag, "/public"; get "/*rest", to: ep.("PUBLIC") }
         end
 
         expect(call(app, "/public/x")).to eq [401, "DENIED /:locale chain=/"]
@@ -182,26 +190,38 @@ RSpec.describe "Scoped middleware security" do
     end
 
     describe "sibling variable scopes" do
-      # `use` inside `resources :books` is keyed at "/books/:book_id", and `use` inside its
-      # `member` block at "/books/:id".
-      let(:member) { {"/books/:id" => tag("/books/:id")} }
-      let(:resources) { {"/books/:book_id" => deny("/books/:book_id")} }
-
-      let(:routes) do
+      # As in Hanami: `use` inside a `member` block of `resources :books` applies to routes with an
+      # `:id` param, and `use` inside the `resources` block itself applies to nested routes, with a
+      # `:book_id` param.
+      let(:member) do
         ep = method(:endpoint)
         proc do
-          scope("books") do
-            get "/:id", to: ep.("SHOW")
-            scope(":id") { post "/publish", to: ep.("PUBLISH") }
-            scope(":book_id") { get "/reviews", to: ep.("REVIEWS") }
-            get "/:id/files/*path", to: ep.("FILES")
+          scope(":id") do
+            use Chain::Tag, "/books/:id"
+            get "/", to: ep.("SHOW")
+            post "/publish", to: ep.("PUBLISH")
+            get "/files/*path", to: ep.("FILES")
+          end
+        end
+      end
+
+      let(:resources) do
+        ep = method(:endpoint)
+        proc do
+          scope(":book_id") do
+            use Chain::Deny, "/books/:book_id"
+            get "/reviews", to: ep.("REVIEWS")
           end
         end
       end
 
       {"member scope first" => %i[member resources], "resources scope first" => %i[resources member]}.each do |label, order|
         it "runs the middleware of the scope with the route's variable name (#{label})" do
-          app = build({"/" => tag("/")}.merge(*order.map { |name| public_send(name) }), &routes)
+          scopes = order.map { |name| public_send(name) }
+          app = build do
+            use Chain::Tag, "/"
+            scope("books") { scopes.each { |blk| instance_eval(&blk) } }
+          end
 
           expect(call(app, "/books/1/reviews")).to eq [401, "DENIED /books/:book_id chain=/"]
           expect(call(app, "/books/1/publish", method: "POST")).to eq [200, "PUBLISH chain=/,/books/:id"]
@@ -210,13 +230,29 @@ RSpec.describe "Scoped middleware security" do
         end
       end
 
-      {"locale scope first" => %w[/:locale /:org/settings], "org scope first" => %w[/:org/settings /:locale]}.each do |label, order|
+      orders = {"locale scope first" => %i[locale org], "org scope first" => %i[org locale]}
+      orders.each do |label, order|
         it "runs a deeper sibling scope's middleware for its route (#{label})" do
           ep = method(:endpoint)
-          stacks = {"/:locale" => tag("/:locale"), "/:org/settings" => deny("/:org/settings")}
-          app = build({"/" => tag("/")}.merge(stacks.slice(*order))) do
-            scope(":locale") { get "/home", to: ep.("HOME") }
-            scope(":org") { scope("settings") { get "/secret", to: ep.("SECRET") } }
+          scopes = {
+            locale: proc do
+              scope(":locale") do
+                use Chain::Tag, "/:locale"
+                get "/home", to: ep.("HOME")
+              end
+            end,
+            org: proc do
+              scope(":org") do
+                scope("settings") do
+                  use Chain::Deny, "/:org/settings"
+                  get "/secret", to: ep.("SECRET")
+                end
+              end
+            end
+          }.values_at(*order)
+          app = build do
+            use Chain::Tag, "/"
+            scopes.each { |blk| instance_eval(&blk) }
           end
 
           expect(call(app, "/acme/settings/secret")).to eq [401, "DENIED /:org/settings chain=/"]
@@ -225,14 +261,27 @@ RSpec.describe "Scoped middleware security" do
 
         it "runs a variable scope's middleware for its route, when a deeper sibling scope also matches the path (#{label})" do
           ep = method(:endpoint)
-          stacks = {"/:locale" => deny("/:locale"), "/:org/settings" => tag("/:org/settings")}
-          app = build({"/" => tag("/")}.merge(stacks.slice(*order))) do
-            scope(":locale") do
-              get "/settings", to: ep.("LOCALE_SETTINGS")
-              get "/settings/billing", to: ep.("LOCALE_BILLING")
-              mount ep.("LOCALE_MOUNT"), at: "/settings/app"
+          scopes = {
+            locale: proc do
+              scope(":locale") do
+                use Chain::Deny, "/:locale"
+                get "/settings", to: ep.("LOCALE_SETTINGS")
+                get "/settings/billing", to: ep.("LOCALE_BILLING")
+                mount ep.("LOCALE_MOUNT"), at: "/settings/app"
+              end
+            end,
+            org: proc do
+              scope(":org") do
+                scope("settings") do
+                  use Chain::Tag, "/:org/settings"
+                  get "/members", to: ep.("MEMBERS")
+                end
+              end
             end
-            scope(":org") { scope("settings") { get "/members", to: ep.("MEMBERS") } }
+          }.values_at(*order)
+          app = build do
+            use Chain::Tag, "/"
+            scopes.each { |blk| instance_eval(&blk) }
           end
 
           expect(call(app, "/en/settings")).to eq [401, "DENIED /:locale chain=/"]
@@ -245,9 +294,10 @@ RSpec.describe "Scoped middleware security" do
 
     it "runs an optional variable scope's middleware for its route, when a fixed scope also matches the path" do
       ep = method(:endpoint)
-      app = build({"/" => tag("/"), "/api" => tag("/api"), "/(:locale)" => deny("/(:locale)")}) do
-        scope("api") { get "/x", to: ep.("API") }
-        scope("(:locale)") { get "/admin", to: ep.("PRIVATE") }
+      app = build do
+        use Chain::Tag, "/"
+        scope("api") { use Chain::Tag, "/api"; get "/x", to: ep.("API") }
+        scope("(:locale)") { use Chain::Deny, "/(:locale)"; get "/admin", to: ep.("PRIVATE") }
       end
 
       expect(call(app, "/api/admin")).to eq [401, "DENIED /(:locale) chain=/"]
@@ -255,12 +305,26 @@ RSpec.describe "Scoped middleware security" do
       expect(call(app, "/api/x")).to eq [200, "API chain=/,/api"]
     end
 
-    it "runs a resources block's middleware for a member route, when a fixed scope matches its id" do
-      # resources :books do use Deny end, with `use` also in a "/books/new" scope.
+    it "runs an optional variable scope's middleware for its mount, reached without the optional part" do
+      # Closed by route-owned middleware: the mount carries its scope's middleware, however the
+      # request reaches it.
       ep = method(:endpoint)
-      app = build({"/" => tag("/"), "/books/:book_id" => deny("/books/:book_id"), "/books/new" => tag("/books/new")}) do
-        get "/books/new", to: ep.("NEW")
-        get "/books/:id/edit", to: ep.("EDIT")
+      app = build do
+        use Chain::Tag, "/"
+        scope("(:locale)") { use Chain::Deny, "/(:locale)"; mount ep.("APP"), at: "/" }
+      end
+
+      expect(call(app, "/")).to eq [401, "DENIED /(:locale) chain=/"]
+      expect(call(app, "/en/x")).to eq [401, "DENIED /(:locale) chain=/"]
+    end
+
+    it "runs a resources block's middleware for a member route, when a fixed scope matches its id" do
+      # resources :books do use Deny end, with `use` also in a "/books/new" scope outside it.
+      ep = method(:endpoint)
+      app = build do
+        use Chain::Tag, "/"
+        scope("books/new") { use Chain::Tag, "/books/new"; get "/", to: ep.("NEW") }
+        scope { use Chain::Deny, "/books/:book_id"; get "/books/:id/edit", to: ep.("EDIT") }
       end
 
       expect(call(app, "/books/new/edit")).to eq [401, "DENIED /books/:book_id chain=/"]
@@ -269,22 +333,27 @@ RSpec.describe "Scoped middleware security" do
 
     it "runs the middleware of the endpoint's scope, or a scope inside it, for every path" do
       ep = method(:endpoint)
-      stacks = {
-        "/" => tag("/"), "/api" => tag("/api"), "/:locale" => tag("/:locale"), "/public" => tag("/public"),
-        "/books/:id" => tag("/books/:id"), "/books/:book_id" => tag("/books/:book_id")
-      }
-      app = build(stacks) do
-        scope("api") { get "/books", to: ep.("/api"); get "/books/:id", to: ep.("/api") }
+      app = build do
+        use Chain::Tag, "/"
+        scope("api") do
+          use Chain::Tag, "/api"
+          get "/books", to: ep.("/api")
+          get "/books/:id", to: ep.("/api")
+        end
         scope(":locale") do
+          use Chain::Tag, "/:locale"
           get "/about", to: ep.("/:locale")
           get "/posts/:id", to: ep.("/:locale")
           get "/files/*path", to: ep.("/:locale")
           mount ep.("/:locale"), at: "/admin"
         end
-        scope("public") { mount ep.("/public"), at: "/" }
+        scope("public") { use Chain::Tag, "/public"; mount ep.("/public"), at: "/" }
         scope("books") do
-          scope(":id") { get "/publish", to: ep.("/books/:id") }
-          scope(":book_id") { get "/reviews", to: ep.("/books/:book_id") }
+          scope(":id") { use Chain::Tag, "/books/:id"; get "/publish", to: ep.("/books/:id") }
+          scope(":book_id") do
+            use Chain::Tag, "/books/:book_id"
+            get "/reviews", to: ep.("/books/:book_id")
+          end
         end
         get "/*rest", to: ep.("/")
       end
@@ -308,20 +377,113 @@ RSpec.describe "Scoped middleware security" do
     end
   end
 
+  # Routes in an "api" scope and a ":locale" scope, which both match "/api/admin". The ":locale"
+  # scope's middleware denies requests. Any given middleware runs in the "api" scope, after its tag,
+  # and any given root middleware after the root tag.
+  def competing_routes(*api_middleware, root_middleware: [])
+    ep = method(:endpoint)
+    proc do
+      use Chain::Tag, "/"
+      root_middleware.each { |middleware| use middleware }
+      scope("api") do
+        use Chain::Tag, "/api"
+        api_middleware.each { |middleware, kwargs = {}| use(middleware, **kwargs) }
+        get "/x", to: ep.("API_X")
+        post "/admin", to: ep.("API_POST")
+      end
+      scope(":locale") do
+        use Chain::Deny, "/:locale"
+        get "/admin", to: ep.("PRIVATE")
+        delete "/admin", to: ep.("PRIVATE_DELETE")
+      end
+    end
+  end
+
   describe "method override" do
     it "runs the overridden route's middleware when a method override form moves the request into another scope" do
-      ep = method(:endpoint)
-      app = build({"/" => tag("/") + method_override, "/api" => tag("/api"), "/:locale" => deny("/:locale")}) do
-        scope("api") { post "/admin", to: ep.("API_POST") }
-        scope(":locale") do
-          get "/admin", to: ep.("PRIVATE")
-          delete "/admin", to: ep.("PRIVATE_DELETE")
-        end
-      end
+      app = build(&competing_routes(root_middleware: [Rack::MethodOverride]))
 
       expect(override(app, "/api/admin", "GET")).to eq [401, "DENIED /:locale chain=/"]
       expect(override(app, "/api/admin", "DELETE")).to eq [401, "DENIED /:locale chain=/"]
       expect(call(app, "/api/admin", method: "POST")).to eq [200, "API_POST chain=/,/api"]
+    end
+
+    it "does not let Rack::MethodOverride in a scope's middleware move the request into another scope" do
+      # Closed by route-owned middleware. Rack::MethodOverride in a scope's middleware acts only
+      # after the route is chosen, and the router does not call a route's endpoint with another
+      # method.
+      app = build(&competing_routes([Rack::MethodOverride]))
+
+      expect(override(app, "/api/admin", "DELETE").first).to eq 405
+      expect(override(app, "/api/admin", "GET").first).to eq 405
+      expect(call(app, "/api/admin", method: "POST")).to eq [200, "API_POST chain=/,/api"]
+    end
+
+    it "lets Rack::MethodOverride in a scope's middleware do nothing more after the root middleware's" do
+      method_override = Rack::MethodOverride
+      app = build(&competing_routes([method_override], root_middleware: [method_override]))
+
+      expect(override(app, "/api/admin", "DELETE")).to eq [401, "DENIED /:locale chain=/"]
+      expect(call(app, "/api/admin", method: "POST")).to eq [200, "API_POST chain=/,/api"]
+    end
+  end
+
+  describe "middleware that changes the request" do
+    # Closed by route-owned middleware. The router chooses the route before any middleware given to
+    # `use` runs, so middleware that changes the request cannot send it to another route.
+
+    it "does not route a request whose path a scope's middleware changes into another scope" do
+      app = build(&competing_routes([Chain::Rewrite, {PATH_INFO: ["/api/x", "/api/admin"]}]))
+
+      expect(call(app, "/api/x")).to eq [200, "API_X chain=/,/api"]
+    end
+
+    it "runs the new route's middleware when the root middleware changes the path into another scope" do
+      # Root middleware runs before routing, as Rack middleware in front of the router would, so the
+      # router routes the changed request, and the route runs its own scope's middleware.
+      ep = method(:endpoint)
+      app = build do
+        use Chain::Rewrite, PATH_INFO: ["/pub", "/admin"]
+        get "/pub", to: ep.("PUB")
+        scope("admin") { use Chain::Deny, "/admin"; get "/", to: ep.("ADMIN") }
+      end
+
+      expect(call(app, "/pub")).to eq [401, "DENIED /admin chain="]
+    end
+
+    it "does not route a request whose method middleware changes to another route" do
+      app = build(&competing_routes([Chain::Rewrite, {REQUEST_METHOD: ["POST", "DELETE"]}]))
+
+      expect(call(app, "/api/admin", method: "POST").first).to eq 405
+    end
+
+    it "does not route a request that middleware passes on in a new env" do
+      app = build(&competing_routes([Chain::FreshEnv]))
+
+      expect { call(app, "/api/x") }.to raise_error(
+        Hanami::Router::Error,
+        %r{new Rack env, so the router has lost the route it matched for GET /api/x\. .*`scope`}
+      )
+    end
+  end
+
+  describe "requests that match no route" do
+    it "runs the middleware of the deepest scope whose path matches" do
+      ep = method(:endpoint)
+      app = build do
+        use Chain::Tag, "/"
+        scope("admin") do
+          use Chain::Deny, "/admin"
+          get "/x", to: ep.("X")
+        end
+        scope(":locale") { use Chain::Tag, "/:locale"; get "/about", to: ep.("ABOUT") }
+      end
+
+      expect(call(app, "/admin/missing")).to eq [401, "DENIED /admin chain=/"]
+      expect(call(app, "/%61dmin/missing")).to eq [401, "DENIED /admin chain=/"]
+      expect(call(app, "/admin/x", method: "POST")).to eq [401, "DENIED /admin chain=/"]
+      expect(call(app, "/admin")).to eq [401, "DENIED /admin chain=/"]
+      expect(call(app, "/adminx").first).to eq 404
     end
   end
 end

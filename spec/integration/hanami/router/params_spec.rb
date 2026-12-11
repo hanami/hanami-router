@@ -35,6 +35,55 @@ RSpec.describe "Params" do
 
       expect(env["router.params"]).to eq({})
     end
+
+    it "has empty params when the query string is missing" do
+      env = Rack::MockRequest.env_for("/search")
+      env.delete("QUERY_STRING")
+      subject.call(env)
+
+      expect(env["router.params"]).to eq({})
+    end
+
+    it "has symbolized path params" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH")
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(id: "23")
+    end
+
+    it "has symbolized params from a glob" do
+      router = Hanami::Router.new { get "/files/*path", to: ->(*) { [200, {}, ["OK"]] } }
+      env = Rack::MockRequest.env_for("/files/a/b")
+      router.call(env)
+
+      expect(env["router.params"]).to eq(path: "a/b")
+    end
+
+    it "gives each request its own params" do
+      seen = []
+      e = lambda do |env|
+        seen << env["router.params"].dup
+        env["router.params"][:changed] = true
+        [200, {}, ["OK"]]
+      end
+      router = Hanami::Router.new do
+        get "/search", to: e
+        get "/user/:id", to: e
+      end
+
+      2.times { router.call(Rack::MockRequest.env_for("/search")) }
+      2.times { router.call(Rack::MockRequest.env_for("/user/1")) }
+
+      expect(seen).to eq([{}, {}, {id: "1"}, {id: "1"}])
+    end
+
+    it "keeps and symbolizes params set before routing" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH")
+      env["router.params"] = {"name" => "Hanami", nested: {"id" => "1"}}
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(name: "Hanami", nested: {id: "1"}, id: "23")
+    end
   end
 
   context "query string" do

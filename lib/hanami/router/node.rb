@@ -45,24 +45,18 @@ module Hanami
         @leaves << Leaf.new(route, to, constraints)
       end
 
-      # Returns the endpoint and captured params of the first leaf matching the given path, or nil.
+      # Returns the {Match} for the first leaf matching the given path, with the captured params, or
+      # nil. Each leaf's `to` is a {Match} without params.
       #
       # @api private
       # @since 2.2.0
       def match(path)
         @leaves&.each do |leaf|
           params = leaf.match(path)
-          return [leaf.to, params] if params
+          return leaf.to.with_params(params) if params
         end
 
         nil
-      end
-
-      # Returns the path, as it was defined, of the first leaf matching the given path, or nil.
-      #
-      # @api private
-      def route_path(path)
-        @leaves&.find { |leaf| leaf.match(path) }&.matcher&.to_s
       end
 
       private

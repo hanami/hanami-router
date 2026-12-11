@@ -3,46 +3,44 @@
 module Hanami
   class Router
     class MountedPath
-      def initialize(prefix, app)
+      def initialize(prefix, app, scope)
         @prefix = prefix
         @app = app
+        @scope = scope
       end
 
-      def endpoint_and_params(env)
+      # Returns a {Match} for the request, or nil. Does not change the env: the match carries the
+      # `SCRIPT_NAME` and `PATH_INFO` for the mounted app, which the router sets just before calling
+      # it.
+      #
+      # @api private
+      def match(env)
         path_info = env[::Rack::PATH_INFO]
-        return [] unless (match = @prefix.peek_match(path_info))
+        return unless (match = @prefix.peek_match(path_info))
 
         if @prefix.to_s == "/"
-          env[::Rack::SCRIPT_NAME] = EMPTY_STRING
+          script_name = EMPTY_STRING
         else
           # To set SCRIPT_NAME, use the actual matched portion of the path, not the prefix string
           # itself. This is important for prefixes with dynamic segments like "/stations/:id". In
           # this case, we want e.g. "/stations/42" as SCRIPT_NAME, not "/stations/:id".
           matched_path = match.to_s
-          rest = path_info[matched_path.length..]
+          path_info = path_info[matched_path.length..]
 
           # Match whole segments only, so "/admin" does not match "/adminfoo" or "/admin%2Fx".
-          # Path middleware is chosen by segment, so a partial match would skip it. See
-          # GHSA-3rqp-v47r-m76g.
-          return [] unless segment_boundary?(matched_path, rest)
+          return unless MountedPath.segment_boundary?(matched_path, path_info)
 
-          env[::Rack::SCRIPT_NAME] = env[::Rack::SCRIPT_NAME].to_s + matched_path
-          env[::Rack::PATH_INFO] = rest
+          script_name = env[::Rack::SCRIPT_NAME].to_s + matched_path
         end
 
-        [@app, match.named_captures]
+        MountMatch.new(@app, match.named_captures, @scope, script_name, path_info)
       end
 
-      # The path, as it was defined.
+      # Returns true if a prefix match ends at a segment boundary: the rest of the path is empty or
+      # starts with "/", or the matched part itself ends with "/".
       #
       # @api private
-      def route_path
-        @prefix.to_s
-      end
-
-      private
-
-      def segment_boundary?(matched_path, rest)
+      def self.segment_boundary?(matched_path, rest)
         rest.empty? || rest.start_with?("/") || matched_path.end_with?("/")
       end
     end
