@@ -5,7 +5,7 @@ module Hanami
     # The route that matched a request: everything the router needs to call its endpoint.
     #
     # - `endpoint`: the route's Rack app, or nil when no route matched
-    # - `params`: the params captured from the path
+    # - `params`: the params captured from the path, with symbol keys
     # - `scope`: the {Scope} whose middleware runs before the endpoint
     # - `http_methods`: the request methods the route takes (such as GET and HEAD for a `get` route)
     #

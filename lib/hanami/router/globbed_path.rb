@@ -21,7 +21,7 @@ module Hanami
         return unless @http_method == env[::Rack::REQUEST_METHOD]
         return unless (match = @path.match(env[::Rack::PATH_INFO]))
 
-        Match.new(@to, match.named_captures, @scope, @http_methods)
+        Match.new(@to, match.named_captures(symbolize_names: true), @scope, @http_methods)
       end
     end
   end

@@ -227,7 +227,9 @@ router.call(Rack::MockRequest.env_for("/unknown")).status # => 499
 
 Inside a block endpoint, `params` returns all the params for the request, with symbol keys. Path params override body params of the same name, and body params override query string params of the same name.
 
-You can also read each source on its own: `path_params`, `query_params` and `body_params`. The query string and body are parsed only when you first ask for them. If they cannot be parsed, the endpoint returns 400 Bad Request.
+You can also read each source on its own: `path_params`, `query_params` and `body_params`. The query string and body are parsed only when you first ask for them. If a multipart body cannot be parsed, the endpoint returns 400 Bad Request.
+
+The hashes these methods return belong to the current request, and you can change them. `path_params` returns the same hash as `env["router.path_params"]`, so changes to it show up there too.
 
 ```ruby
 Hanami::Router.new do
@@ -236,7 +238,7 @@ Hanami::Router.new do
     path_params  # => {id: "1"}
     query_params # => {page: "2"}
     body_params  # => {title: "Dune"}
-    params       # => {id: "1", page: "2", title: "Dune"}
+    params       # => {title: "Dune", page: "2", id: "1"}
   end
 end
 ```
@@ -262,7 +264,7 @@ Hanami::Router.new do
     params.path  # => {id: "1"}
     params.query # => {page: "2"}
     params.body  # => {title: "Dune"}
-    params.to_h  # => {id: "1", page: "2", title: "Dune"}
+    params.to_h  # => {title: "Dune", page: "2", id: "1"}
 
     [200, {}, ["Book #{params[:id]}"]]
   }

@@ -114,4 +114,65 @@ RSpec.describe Hanami::Router::Params do
 
     expect { described_class.new(env).path }.not_to raise_error
   end
+
+  context "with a body that is not a form" do
+    it "has empty body params for a body without a content type" do
+      env = Rack::MockRequest.env_for("/books/1", method: "POST", input: %({"id": "9", "title": "Dune"}))
+      env.delete("CONTENT_TYPE")
+      params = described_class.new(env)
+
+      expect(params.body).to eq({})
+    end
+
+    it "has empty body params for a JSON body without a body parser" do
+      params = described_class.new(
+        Rack::MockRequest.env_for("/books/1", method: "POST", "CONTENT_TYPE" => "application/json", input: %({"title": "Dune"}))
+      )
+
+      expect(params.body).to eq({})
+    end
+
+    it "has form params for a form content type with parameters" do
+      params = described_class.new(
+        Rack::MockRequest.env_for(
+          "/books/1",
+          method: "POST",
+          "CONTENT_TYPE" => "application/x-www-form-urlencoded; charset=utf-8",
+          input: "title=Dune"
+        )
+      )
+
+      expect(params.body).to eq(title: "Dune")
+    end
+  end
+
+  it "returns hashes that can be changed, even when empty" do
+    params = described_class.new(Rack::MockRequest.env_for("/books"))
+
+    expect { params.path[:a] = 1 }.not_to raise_error
+    expect { params.query[:a] = 1 }.not_to raise_error
+    expect { params.body[:a] = 1 }.not_to raise_error
+    expect { params.to_h[:a] = 1 }.not_to raise_error
+  end
+
+  it "returns the path params from the env" do
+    e = endpoint
+    router = Hanami::Router.new { get "/books/:id", to: e }
+    env = Rack::MockRequest.env_for("/books/1")
+    router.call(env)
+    params = env.fetch("test.request_params")
+
+    expect(params.path).to be(env["router.path_params"])
+  end
+
+  it "keeps router params and path params apart" do
+    e = endpoint
+    router = Hanami::Router.new { get "/books/:id", to: e }
+    env = Rack::MockRequest.env_for("/books/1")
+    router.call(env)
+
+    env["router.params"][:id] = "changed"
+
+    expect(env["router.path_params"]).to eq(id: "1")
+  end
 end

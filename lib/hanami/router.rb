@@ -1388,7 +1388,10 @@ module Hanami
     #
     # @api private
     def _env_with_params(env, params) # rubocop:disable Metrics/PerceivedComplexity
-      _set_path_params(env, params)
+      # The router captures path params with symbol keys, into a new hash for each request (or a
+      # frozen empty hash for a fixed route), so the hash can be given to the endpoint as it is.
+      path_params = params.nil? || params.empty? ? nil : params
+      _set_path_params(env, path_params)
 
       return _merge_env_params(env, params) if env[PARAMS]
 
@@ -1403,7 +1406,10 @@ module Hanami
 
       env[PARAMS] =
         if no_query && body.equal?(EMPTY_HASH)
-          params.nil? || params.empty? ? {} : Params.deep_symbolize(params)
+          # The path params already have symbol keys, so copy them rather than symbolize them again.
+          # Path params from the router are flat Strings (or nil), so a shallow copy is enough to
+          # keep the two hashes apart.
+          path_params ? path_params.dup : {}
         else
           _request_params(body, query_string, params)
         end
@@ -1411,23 +1417,24 @@ module Hanami
       env
     end
 
-    # Sets the path params for the endpoint, with symbol keys.
+    # Sets the path params for the endpoint, given as a Hash with symbol keys, or nil if there are
+    # none.
     #
     # A mounted app or nested router routes the request again, with its own path params. Add these
     # to the path params from the outer router, so a param in a mount prefix (such as
     # `/stations/:station_id`) and a param in the inner route (such as `:id`) are both present.
     #
     # @api private
-    def _set_path_params(env, params)
+    def _set_path_params(env, path_params)
       existing = env[PATH_PARAMS]
 
       env[PATH_PARAMS] =
-        if params.nil? || params.empty?
+        if path_params.nil?
           existing || {}
         elsif existing
-          existing.merge(Params.deep_symbolize(params))
+          existing.merge(path_params)
         else
-          Params.deep_symbolize(params)
+          path_params
         end
     end
 

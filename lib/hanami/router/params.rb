@@ -11,6 +11,9 @@ module Hanami
     # Use this in any endpoint to read params from each source on its own, or all of them together.
     # The query string and body are parsed only when first asked for.
     #
+    # The hashes returned belong to the current request, and you can change them. {#path} returns
+    # the same hash as `env["router.path_params"]`, so changes to it show up there too.
+    #
     # Block endpoints offer the same params through {Block::Context#params},
     # {Block::Context#path_params}, {Block::Context#query_params} and {Block::Context#body_params}.
     #
@@ -23,7 +26,7 @@ module Hanami
     #       params.path   # => {id: "1"}
     #       params.query  # => {page: "2"}
     #       params.body   # => {title: "Dune"}
-    #       params.to_h   # => {page: "2", title: "Dune", id: "1"}
+    #       params.to_h   # => {title: "Dune", page: "2", id: "1"}
     #       params[:id]   # => "1"
     #
     #       [200, {}, ["OK"]]
@@ -75,7 +78,8 @@ module Hanami
             (::Rack::QueryParser::ParamsTooDeepError if defined?(::Rack::QueryParser::ParamsTooDeepError)),
             ::EOFError,
             ::Rack::Multipart::MultipartPartLimitError,
-            (::Rack::Multipart::MultipartTotalPartLimitError if defined?(::Rack::Multipart::MultipartTotalPartLimitError))
+            (::Rack::Multipart::MultipartTotalPartLimitError if defined?(::Rack::Multipart::MultipartTotalPartLimitError)),
+            (::Rack::Multipart::Error if defined?(::Rack::Multipart::Error))
           ].compact
         end.freeze
       private_constant :PARSING_ERRORS
@@ -83,6 +87,14 @@ module Hanami
       # @api private
       EMPTY_PARAMS = {}.freeze
       private_constant :EMPTY_PARAMS
+
+      # @api private
+      FORM_URLENCODED_MEDIA_TYPE = "application/x-www-form-urlencoded"
+
+      # @api private
+      MULTIPART_MEDIA_TYPE = "multipart/form-data"
+
+      private_constant :FORM_URLENCODED_MEDIA_TYPE, :MULTIPART_MEDIA_TYPE
 
       # Returns the Rack env.
       #
@@ -149,7 +161,7 @@ module Hanami
       # @since 3.1.0
       # @api public
       def path
-        env[Router::PATH_PARAMS] || EMPTY_PARAMS
+        @path ||= env[Router::PATH_PARAMS] || {}
       end
 
       # Returns the params from the query string.
@@ -183,14 +195,25 @@ module Hanami
           if env.key?(Router::ROUTER_PARSED_BODY)
             parsed_body = env[Router::ROUTER_PARSED_BODY]
             parsed_body.is_a?(::Hash) ? _parse { parsed_body } : {_: parsed_body}
-          elsif env[::Rack::RACK_INPUT]
+          elsif _form_body?
             _parse { _rack_request.POST }
           else
-            EMPTY_PARAMS
+            {}
           end
       end
 
       private
+
+      # Returns true if the request has a form body that Rack can parse into params.
+      #
+      # Rack treats a body without a content type as a form, so check the content type here. A
+      # body without one (or with any other type) has no params.
+      def _form_body?
+        return false unless env[::Rack::RACK_INPUT]
+
+        media_type = _rack_request.media_type
+        media_type == FORM_URLENCODED_MEDIA_TYPE || media_type == MULTIPART_MEDIA_TYPE
+      end
 
       def _rack_request
         @_rack_request ||= ::Rack::Request.new(env)

@@ -33,7 +33,7 @@ module Hanami
           script_name = env[::Rack::SCRIPT_NAME].to_s + matched_path
         end
 
-        MountMatch.new(@app, match.named_captures, @scope, script_name, path_info)
+        MountMatch.new(@app, match.named_captures(symbolize_names: true), @scope, script_name, path_info)
       end
 
       # Returns true if a prefix match ends at a segment boundary: the rest of the path is empty or

@@ -18,7 +18,8 @@ module Hanami
         @matcher = Mustermann.new(route, type: :rails, version: "5.0", capture: constraints)
       end
 
-      # Returns the captured params for the given path, or nil if the path doesn't match.
+      # Returns the captured params for the given path, with symbol keys, or nil if the path doesn't
+      # match.
       #
       # Leaves are shared across concurrent requests, so the captures are returned rather than
       # stored on the leaf.
@@ -26,7 +27,7 @@ module Hanami
       # @api private
       # @since 2.2.0
       def match(path)
-        matcher.match(path)&.named_captures
+        matcher.match(path)&.named_captures(symbolize_names: true)
       end
     end
   end
