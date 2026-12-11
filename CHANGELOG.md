@@ -61,7 +61,7 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 - In block endpoints, `params` now gives body params priority over query string params of the same name. Path params still have priority over both. (@timriley in #318)
 
   This is the same order as in Hanami actions, Rack (`Rack::Request#params`), Rails, and Sinatra. The old order (query string over body) came only from the order the router merged them in. The body is also the more deliberate input: it holds what the client chose to submit, while anyone can add params to a URL's query string, such as in a link or a form's `action`.
-- In block endpoints, `params` now includes the fields and files from a multipart form body, so file uploads work out of the box, without a body parser. (@timriley, see #296)
+- In block endpoints, `params` now includes the fields and files from a multipart form body, so file uploads work out of the box, without a body parser. (@timriley in #318)
 - In block endpoints, return 400 Bad Request when the request body can't be parsed for `params`. (@timriley in #318)
 - Skip parsing params for requests with no query string or form body. This makes routing these requests up to a third faster. (@timriley in #316)
 
