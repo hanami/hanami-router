@@ -993,29 +993,6 @@ module Hanami
     # @api private
     HTTP_HEADER_ALLOW = Hanami::Router.rack_3? ? "allow" : "Allow"
 
-    # @since 2.0.0
-    # @api private
-    PARAMS = "router.params"
-
-    # Rack env key for the path params of the current request, with symbol keys.
-    #
-    # Unlike {PARAMS}, this holds only the params from the request path: route variables, globs,
-    # and variables in the prefix of a mounted app or nested router. It never holds params from the
-    # query string or the request body, so it tells apart a path param from a query or body param
-    # of the same name.
-    #
-    # @example
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(env) { [200, {}, [env["router.path_params"].inspect]] }
-    #   end
-    #
-    #   # GET /books/1?id=2
-    #   # => {id: "1"}
-    #
-    # @since 3.1.0
-    # @api public
-    PATH_PARAMS = "router.path_params"
-
     # @api private
     CONTENT_TYPE = "CONTENT_TYPE"
 
@@ -1465,7 +1442,7 @@ module Hanami
       request_params = _merge_symbolized(nil, earlier)
       request_params = request_params ? request_params.merge!(query_and_body || EMPTY_HASH) : query_and_body
 
-      _merge_path_params(request_params || {}, params)
+      Params.merge_path_params(request_params || {}, params)
     end
 
     # Returns the query string and form-urlencoded body params, merged and with symbol keys, or nil
@@ -1516,14 +1493,14 @@ module Hanami
 
     # Returns the params from the body that a body parser parsed (such as JSON), or nil if no body
     # parser has parsed the body. Like {Params#body}, a parsed body that is not a Hash (such as a
-    # JSON array) is given under the `:_` key.
+    # JSON array) is given under {FALLBACK_PARAMS_KEY}.
     #
     # @api private
     def _parsed_body_params(env)
       return unless env.key?(ROUTER_PARSED_BODY)
 
       parsed_body = env[ROUTER_PARSED_BODY]
-      parsed_body.is_a?(::Hash) ? parsed_body : {_: parsed_body}
+      parsed_body.is_a?(::Hash) ? parsed_body : {FALLBACK_PARAMS_KEY => parsed_body}
     end
 
     # Returns the params from a query string, or an empty hash if Rack cannot parse it.
@@ -1576,20 +1553,6 @@ module Hanami
       end
 
       FORM_URLENCODED_CONTENT_TYPE.match?(content_type)
-    end
-
-    # Merges the path params into the request's other params, giving the path params priority.
-    # Returns the request params, changed in place.
-    #
-    # A nil path param comes from an optional segment that did not match, such as `(.:format)` in a
-    # request for `/books/1`. It has no value to protect, so it does not replace a param of the same
-    # name from another source.
-    #
-    # @api private
-    def _merge_path_params(request_params, path_params)
-      return request_params unless path_params
-
-      request_params.merge!(path_params) { |_key, other_value, path_value| path_value.nil? ? other_value : path_value }
     end
 
     # @since 2.0.0
