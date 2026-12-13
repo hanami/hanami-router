@@ -186,7 +186,8 @@ module Hanami
       #
       # If a body parser middleware (see {Hanami::Middleware::BodyParser}) has parsed the body,
       # returns its result. A parsed body that is not a Hash (such as a JSON array) is returned
-      # under the `:_` key. Otherwise returns the fields of a form body
+      # under the `:_` key. Hashes in the parsed body have symbol keys, including hashes inside
+      # arrays. Otherwise returns the fields of a form body
       # (`application/x-www-form-urlencoded` or `multipart/form-data`), including any uploaded
       # files.
       #
@@ -200,7 +201,7 @@ module Hanami
         @body ||=
           if env.key?(Router::ROUTER_PARSED_BODY)
             parsed_body = env[Router::ROUTER_PARSED_BODY]
-            parsed_body.is_a?(::Hash) ? _parse { parsed_body } : {_: parsed_body}
+            _parse { parsed_body.is_a?(::Hash) ? parsed_body : {_: parsed_body} }
           elsif _form_body?
             _parse { _rack_request.POST }
           else

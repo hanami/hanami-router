@@ -66,6 +66,15 @@ RSpec.describe Hanami::Router::Params do
     expect(params.to_h).to eq(title: "Dune", id: "1")
   end
 
+  it "has a parsed body that is not a Hash under the :_ key, with symbol keys in its hashes" do
+    app = Hanami::Middleware::BodyParser.new(router, :json)
+    params = request_params(app, "/books/1", method: "PATCH", "CONTENT_TYPE" => "application/json", input: %([{"title": "Dune"}, "Emma"]))
+
+    expect(params.body).to eq(_: [{title: "Dune"}, "Emma"])
+    expect(params.to_h).to eq(_: [{title: "Dune"}, "Emma"], id: "1")
+    expect(params.env["router.params"]).to eq(params.to_h)
+  end
+
   it "does not let a nil path param from an optional segment override a body param" do
     e = endpoint
     router = Hanami::Router.new { patch "/books/:id(.:format)", to: e }
