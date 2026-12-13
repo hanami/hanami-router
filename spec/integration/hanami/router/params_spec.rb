@@ -105,6 +105,38 @@ RSpec.describe "Params" do
       expect(env["router.params"]).to eq(expected)
     end
 
+    [
+      "application/x-www-form-urlencoded",
+      "application/x-www-form-urlencoded;charset=utf-8",
+      "application/x-www-form-urlencoded ; charset=utf-8",
+      "application/x-www-form-urlencoded, text/plain",
+      "application/x-www-form-urlencoded  ",
+      "application/x-www-form-urlencoded\0",
+      "APPLICATION/X-WWW-FORM-URLENCODED; charset=utf-8"
+    ].each do |content_type|
+      it "has params from a form body with the content type #{content_type.inspect}" do
+        env = Rack::MockRequest.env_for("/submit", method: "POST", input: "title=Dune", "CONTENT_TYPE" => content_type)
+        subject.call(env)
+
+        expect(env["router.params"]).to eq(title: "Dune")
+        expect(Hanami::Router::Params.new(env).body).to eq(title: "Dune")
+      end
+    end
+
+    [
+      "application/x-www-form-urlencoded-extra",
+      "application/x-www-form-urlencoded x",
+      " application/x-www-form-urlencoded"
+    ].each do |content_type|
+      it "has no params from a body with the content type #{content_type.inspect}, which is not a form" do
+        env = Rack::MockRequest.env_for("/submit", method: "POST", input: "title=Dune", "CONTENT_TYPE" => content_type)
+        subject.call(env)
+
+        expect(env["router.params"]).to eq({})
+        expect(Hanami::Router::Params.new(env).body).to eq({})
+      end
+    end
+
     it "ignores missing 'rack.input'" do
       env = Rack::MockRequest.env_for("/submit", method: "POST")
       env.delete("rack.input")

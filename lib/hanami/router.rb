@@ -1022,8 +1022,15 @@ module Hanami
     # @api private
     FORM_URLENCODED_MEDIA_TYPE = "application/x-www-form-urlencoded"
 
+    # Matches a content type with the form-urlencoded media type, in the same way as
+    # `Rack::MediaType.type`: in any case, followed by optional whitespace or NUL characters (which
+    # Rack strips with `rstrip!`), then `;`, `,`, or nothing.
+    #
     # @api private
-    FORM_URLENCODED_MEDIA_TYPE_PREFIX = "#{FORM_URLENCODED_MEDIA_TYPE};".freeze
+    FORM_URLENCODED_CONTENT_TYPE = %r{\Aapplication/x-www-form-urlencoded[\s\0]*(?:[;,]|\z)}i
+
+    # @api private
+    SEMICOLON_BYTE = ";".ord
 
     # @since 2.0.0
     # @api private
@@ -1548,14 +1555,24 @@ module Hanami
       end
     end
 
+    # Returns true if the request's content type is a form-urlencoded body.
+    #
+    # Reads the media type from the content type the same way as Rack (and so {Params#body}), so
+    # both agree on which bodies are forms.
+    #
     # @api private
     def _form_urlencoded?(env)
       content_type = env[CONTENT_TYPE]
       return false unless content_type
 
-      content_type = content_type.downcase
-      content_type == FORM_URLENCODED_MEDIA_TYPE ||
-        content_type.start_with?(FORM_URLENCODED_MEDIA_TYPE_PREFIX)
+      # For performance: most form content types are the media type alone, or followed directly by
+      # `;` (such as `; charset=utf-8`). Check for these first, without allocating.
+      if content_type.start_with?(FORM_URLENCODED_MEDIA_TYPE)
+        next_byte = content_type.getbyte(FORM_URLENCODED_MEDIA_TYPE.bytesize)
+        return true if next_byte.nil? || next_byte == SEMICOLON_BYTE
+      end
+
+      FORM_URLENCODED_CONTENT_TYPE.match?(content_type)
     end
 
     # Merges the path params into the request's other params, giving the path params priority.

@@ -87,6 +87,7 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 
   When using the router in a full Hanami app, Hanami actions already respond with 400 Bad Request, or run your `config.handle_exception` handler for `Hanami::Action::ParamsParsingError`.
 - Don't let an optional path segment that doesn't match erase a query string or form param of the same name in `env["router.params"]` and block endpoint `params`. For example, with the route `/books/:id(.:format)`, `/books/1?format=pdf` now gives `format: "pdf"`, not `format: nil`. (@timriley in #320)
+- Include a form body in `env["router.params"]` when its content type has a space or comma after the media type, such as `application/x-www-form-urlencoded ; charset=utf-8`. The router now reads the media type the same way as Rack, `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
 
 ### Security
 
