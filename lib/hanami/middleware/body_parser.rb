@@ -24,13 +24,6 @@ module Hanami
       # @api private
       RACK_INPUT = "rack.input"
 
-      # @since 1.3.0
-      # @api private
-      ROUTER_PARAMS = "router.params"
-
-      # @api private
-      FALLBACK_KEY = "_"
-
       extend ClassInterface
 
       def initialize(app, parsers)
@@ -56,21 +49,14 @@ module Hanami
 
         return @app.call(env) if body.nil? || body.empty?
 
+        # Only parse the body. The router reads it from here, and merges it into `router.params`
+        # with the other params, in their order.
         env[Router::ROUTER_PARSED_BODY] = parser.parse(body, env)
-        env[ROUTER_PARAMS] = _symbolize(env[Router::ROUTER_PARSED_BODY])
 
         @app.call(env)
       end
 
       private
-
-      def _symbolize(body)
-        if body.is_a?(::Hash)
-          Router::Params.deep_symbolize(body)
-        else
-          {FALLBACK_KEY => body}
-        end
-      end
 
       def media_type(env)
         ct = content_type(env)

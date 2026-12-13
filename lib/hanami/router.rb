@@ -993,37 +993,21 @@ module Hanami
     # @api private
     HTTP_HEADER_ALLOW = Hanami::Router.rack_3? ? "allow" : "Allow"
 
-    # @since 2.0.0
-    # @api private
-    PARAMS = "router.params"
-
-    # Rack env key for the path params of the current request, with symbol keys.
-    #
-    # Unlike {PARAMS}, this holds only the params from the request path: route variables, globs,
-    # and variables in the prefix of a mounted app or nested router. It never holds params from the
-    # query string or the request body, so it tells apart a path param from a query or body param
-    # of the same name.
-    #
-    # @example
-    #   router = Hanami::Router.new do
-    #     get "/books/:id", to: ->(env) { [200, {}, [env["router.path_params"].inspect]] }
-    #   end
-    #
-    #   # GET /books/1?id=2
-    #   # => {id: "1"}
-    #
-    # @since 3.1.0
-    # @api public
-    PATH_PARAMS = "router.path_params"
-
     # @api private
     CONTENT_TYPE = "CONTENT_TYPE"
 
     # @api private
     FORM_URLENCODED_MEDIA_TYPE = "application/x-www-form-urlencoded"
 
+    # Matches a content type with the form-urlencoded media type, in the same way as
+    # `Rack::MediaType.type`: in any case, followed by optional whitespace or NUL characters (which
+    # Rack strips with `rstrip!`), then `;`, `,`, or nothing.
+    #
     # @api private
-    FORM_URLENCODED_MEDIA_TYPE_PREFIX = "#{FORM_URLENCODED_MEDIA_TYPE};".freeze
+    FORM_URLENCODED_CONTENT_TYPE = %r{\Aapplication/x-www-form-urlencoded[\s\0]*(?:[;,]|\z)}i
+
+    # @api private
+    SEMICOLON_BYTE = ";".ord
 
     # @since 2.0.0
     # @api private
@@ -1383,41 +1367,41 @@ module Hanami
       Redirect.new(destination, code, ->(*) { [code, {HTTP_HEADER_LOCATION => destination}, [body]] })
     end
 
-    # Sets the params for the endpoint: those from earlier middleware (such as a body parser), then
-    # those from the form body, the query string and the path, with symbol keys.
+    # Sets the params for the endpoint: those from earlier middleware, then those from the query
+    # string, the request body and the path, with symbol keys. Each source overrides the ones
+    # before it, in the same order as {Params#to_h}.
     #
     # @api private
     def _env_with_params(env, params) # rubocop:disable Metrics/PerceivedComplexity
       # The router captures path params with symbol keys, into a new hash for each request (or a
       # frozen empty hash for a fixed route), so the hash can be given to the endpoint as it is.
       path_params = params.nil? || params.empty? ? nil : params
-      _set_path_params(env, path_params)
+
+      # In a mounted router, the path params also hold those from the mount prefix. Merge them all,
+      # so a query or body param cannot replace a path param from the mount.
+      params = _set_path_params(env, path_params)
 
       earlier = env[PARAMS]
       query_string = env[::Rack::QUERY_STRING]
       no_query = query_string.nil? || query_string.empty?
 
-      # For performance: most requests have no query string and no body, so there is nothing to
-      # parse. Parsing and merging would otherwise cost more than routing the request. A request
-      # without a content type has no form body, so skip even looking for one.
-      body = no_query && env[CONTENT_TYPE].nil? ? EMPTY_HASH : _form_urlencoded_body(env)
+      # For performance: most requests have no earlier params, no query string and no body (a
+      # request without a content type has no body), so there is nothing to parse. Return a copy of
+      # the path params, which already have symbol keys. They are flat Strings (or nil), so a
+      # shallow copy is enough to keep the two hashes apart.
+      if earlier.nil? && no_query && env[CONTENT_TYPE].nil?
+        env[PARAMS] = path_params ? path_params.dup : {}
+        return env
+      end
+
       query = no_query ? EMPTY_HASH : _parse_query(query_string)
 
-      env[PARAMS] =
-        if earlier.nil? && no_query && body.equal?(EMPTY_HASH)
-          # Only the path params count. They already have symbol keys, so copy them rather than
-          # symbolize them again. Path params from the router are flat Strings (or nil), so a
-          # shallow copy is enough to keep the two hashes apart.
-          path_params ? path_params.dup : {}
-        else
-          _request_params(env, body, query, params, earlier)
-        end
-
+      env[PARAMS] = _request_params(env, query, params, earlier)
       env
     end
 
     # Sets the path params for the endpoint, given as a Hash with symbol keys, or nil if there are
-    # none.
+    # none. Returns all the path params now in the env.
     #
     # A mounted app or nested router routes the request again, with its own path params. Add these
     # to the path params from the outer router, so a param in a mount prefix (such as
@@ -1437,36 +1421,86 @@ module Hanami
         end
     end
 
-    # Returns combined params from earlier middleware (if any), the form body, the query string and
-    # the path, with symbol keys.
+    # Returns combined params from earlier middleware (if any), the query string, the request body
+    # and the path, with symbol keys. Each source overrides the ones before it.
     #
     # @api private
-    def _request_params(env, body, query, params, earlier)
-      request_params =
-        if earlier
-          # Merge into a copy, and leave the earlier params unchanged. They may be frozen or shared,
-          # and if a key is not valid UTF-8, they must be merged again on their own (see
-          # #_merge_valid_params).
-          earlier.merge(body).merge!(query)
-        elsif body.equal?(EMPTY_HASH)
-          query
+    def _request_params(env, query, params, earlier)
+      query_and_body =
+        if (body = _parsed_body_params(env))
+          # A body parser can give Symbol keys, so symbolize the query string and body params each
+          # on their own, so that the body's override the query string's of the same name.
+          _merge_symbolized(_merge_symbolized(nil, query), body)
         else
-          # For performance: the parsed body is a new hash, so merge into it, rather than into an
-          # empty hash that would then be copied again to symbolize its keys.
-          body.merge!(query)
+          _query_and_form_params(env, query)
         end
 
-      request_params =
-        begin
-          Params.deep_symbolize(request_params)
-        rescue EncodingError
-          # Without earlier params, the merge above changed the parsed body, so parse it again.
-          # This is rare.
-          body = _form_urlencoded_body(env) unless earlier
-          _merge_valid_params(earlier, body, query)
+      # If the path params are the only params, return a copy of them. This happens for a body that
+      # the router does not parse, such as JSON without a body parser, or a multipart body.
+      return params.dup if earlier.nil? && query_and_body.nil?
+
+      request_params = _merge_symbolized(nil, earlier)
+      request_params = request_params ? request_params.merge!(query_and_body || EMPTY_HASH) : query_and_body
+
+      Params.merge_path_params(request_params || {}, params)
+    end
+
+    # Returns the query string and form-urlencoded body params, merged and with symbol keys, or nil
+    # if there are none. The form's params override the query string's of the same name.
+    #
+    # For performance: Rack gives both String keys, so merge them first, then symbolize them once,
+    # rather than symbolizing each.
+    #
+    # @api private
+    def _query_and_form_params(env, query)
+      form = _form_urlencoded_body(env)
+      merged =
+        if form.empty? then query
+        elsif query.empty? then form
+        else form.merge!(query) { |_key, form_value, _query_value| form_value }
         end
 
-      _merge_path_params(request_params, params)
+      merged.empty? ? nil : Params.deep_symbolize(merged)
+    rescue EncodingError
+      # A key that is not valid UTF-8 can't become a symbol. Leave out only the params from the
+      # source with that key. The merge above may have changed the form params, so parse them again.
+      # This is rare.
+      _merge_symbolized(_merge_symbolized(nil, query), _form_urlencoded_body(env))
+    end
+
+    # Returns the given params merged with the given source's params, with symbol keys, so the
+    # source's params override params of the same name. Returns the source's params alone if there
+    # are no params yet, or nil if there are none at all.
+    #
+    # Symbolizes each source on its own, before merging, so that a String key and a Symbol key for
+    # the same name (such as `"title"` from the query string and `:title` from a body parser) are
+    # the same key when merged.
+    #
+    # Leaves out a source with a key that is not valid UTF-8, since that key cannot become a symbol.
+    # As with {#_parse_query}, this lets the request reach its endpoint, which can then decide how
+    # to handle the bad key.
+    #
+    # @api private
+    def _merge_symbolized(params, source)
+      return params if source.nil? || source.empty?
+
+      # A new Hash, so merging into it leaves the source unchanged.
+      symbolized = Params.deep_symbolize(source)
+      params ? params.merge!(symbolized) : symbolized
+    rescue EncodingError
+      params
+    end
+
+    # Returns the params from the body that a body parser parsed (such as JSON), or nil if no body
+    # parser has parsed the body. Like {Params#body}, a parsed body that is not a Hash (such as a
+    # JSON array) is given under {FALLBACK_PARAMS_KEY}.
+    #
+    # @api private
+    def _parsed_body_params(env)
+      return unless env.key?(ROUTER_PARSED_BODY)
+
+      parsed_body = env[ROUTER_PARSED_BODY]
+      parsed_body.is_a?(::Hash) ? parsed_body : {FALLBACK_PARAMS_KEY => parsed_body}
     end
 
     # Returns the params from a query string, or an empty hash if Rack cannot parse it.
@@ -1488,7 +1522,6 @@ module Hanami
     #
     # @api private
     def _form_urlencoded_body(env)
-      return EMPTY_HASH if env.key?(ROUTER_PARSED_BODY)
       return EMPTY_HASH unless _form_urlencoded?(env)
       return EMPTY_HASH unless (input = env[::Rack::RACK_INPUT])
 
@@ -1502,46 +1535,24 @@ module Hanami
       end
     end
 
+    # Returns true if the request's content type is a form-urlencoded body.
+    #
+    # Reads the media type from the content type the same way as Rack (and so {Params#body}), so
+    # both agree on which bodies are forms.
+    #
     # @api private
     def _form_urlencoded?(env)
       content_type = env[CONTENT_TYPE]
       return false unless content_type
 
-      content_type = content_type.downcase
-      content_type == FORM_URLENCODED_MEDIA_TYPE ||
-        content_type.start_with?(FORM_URLENCODED_MEDIA_TYPE_PREFIX)
-    end
-
-    # Merges the params from each of the given sources (such as the form body and the query string),
-    # with symbol keys. The params from later sources take priority.
-    #
-    # Leaves out the params from any source with a key that is not valid UTF-8, since that key
-    # cannot become a symbol. As with {#_parse_query}, this lets the request reach its endpoint,
-    # which can then decide how to handle the bad key.
-    #
-    # @api private
-    def _merge_valid_params(*param_sources)
-      param_sources.each_with_object({}) do |params, result|
-        next if params.nil? || params.empty?
-
-        result.merge!(Params.deep_symbolize(params))
-      rescue EncodingError
-        next
+      # For performance: most form content types are the media type alone, or followed directly by
+      # `;` (such as `; charset=utf-8`). Check for these first, without allocating.
+      if content_type.start_with?(FORM_URLENCODED_MEDIA_TYPE)
+        next_byte = content_type.getbyte(FORM_URLENCODED_MEDIA_TYPE.bytesize)
+        return true if next_byte.nil? || next_byte == SEMICOLON_BYTE
       end
-    end
 
-    # Merges the path params into the request's other params, giving the path params priority.
-    # Returns the request params, changed in place.
-    #
-    # A nil path param comes from an optional segment that did not match, such as `(.:format)` in a
-    # request for `/books/1`. It has no value to protect, so it does not replace a param of the same
-    # name from another source.
-    #
-    # @api private
-    def _merge_path_params(request_params, path_params)
-      return request_params unless path_params
-
-      request_params.merge!(path_params) { |_key, other_value, path_value| path_value.nil? ? other_value : path_value }
+      FORM_URLENCODED_CONTENT_TYPE.match?(content_type)
     end
 
     # @since 2.0.0

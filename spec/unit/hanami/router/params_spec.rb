@@ -26,4 +26,19 @@ RSpec.describe Hanami::Router::Params do
       expect(input).to eq("book" => {"title" => "Hanami"})
     end
   end
+
+  describe ".merge_path_params" do
+    it "gives path params priority over the other params, except nil ones, and changes the given hash" do
+      params = {id: "2", format: "pdf", title: "Dune"}
+
+      result = described_class.merge_path_params(params, {id: "1", format: nil})
+
+      expect(result).to eq(id: "1", format: "pdf", title: "Dune")
+      expect(result).to equal(params)
+    end
+
+    it "keeps a nil path param when there is no other param of the same name" do
+      expect(described_class.merge_path_params({}, {id: "1", format: nil})).to eq(id: "1", format: nil)
+    end
+  end
 end

@@ -60,7 +60,15 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 
 - In block endpoints, `params` now gives body params priority over query string params of the same name. Path params still have priority over both. (@timriley in #318)
 
-  This is the same order as in Hanami actions, Rack (`Rack::Request#params`), Rails, and Sinatra. The old order (query string over body) came only from the order the router merged them in. The body is also the more deliberate input: it holds what the client chose to submit, while anyone can add params to a URL's query string, such as in a link or a form's `action`.
+  This is the same order as in Hanami actions and Rack (`Rack::Request#params`). The old order (query string over body) came only from the order the router merged them in. The body is also the more deliberate input: it holds what the client chose to submit, while anyone can add params to a URL's query string, such as in a link or a form's `action`.
+- In `env["router.params"]`, give body params priority over query string params of the same name. This is consistent with block endpoints, `Hanami::Router::Params`, and params in Hanami actions. This covers form bodies and bodies parsed by a body parser, such as JSON. Path params still have priority over both, and params that earlier middleware put in `env["router.params"]` have the lowest priority. (@timriley in #322)
+
+  For example, a `PATCH /books/1?title=Old` request with the form body `title=New` now gives `{title: "New", id: "1"}`, not `{title: "Old", id: "1"}`.
+- `Hanami::Middleware::BodyParser` no longer sets `env["router.params"]`. It only parses the body into `env["router.parsed_body"]`, and the router merges it into `env["router.params"]` with the other params, in their order. (@timriley in #322)
+
+  Before, the body parser replaced any `router.params` already there with the parsed body. So params from earlier middleware were lost, and a router mounted at a path with params (such as `/stations/:station_id`) that used a body parser lost the mount's path params.
+
+  Use the body parser in front of the router, or as router middleware with `use`, as before. If you use it with no router after it (such as in front of a mounted Rack app), `router.params` no longer has the body params: read them with `Hanami::Router::Params.new(env).body`, or from `env["router.parsed_body"]`.
 - In block endpoints, `params` now includes the fields and files from a multipart form body, so file uploads work out of the box, without a body parser. (@timriley in #318)
 - In block endpoints, return 400 Bad Request when the query string or request body can't be parsed for `params`. (@timriley in #318)
 - Skip parsing params for requests with no query string or form body. This makes routing these requests up to a third faster. (@timriley in #316)
@@ -79,6 +87,8 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 
   When using the router in a full Hanami app, Hanami actions already respond with 400 Bad Request, or run your `config.handle_exception` handler for `Hanami::Action::ParamsParsingError`.
 - Don't let an optional path segment that doesn't match erase a query string or form param of the same name in `env["router.params"]` and block endpoint `params`. For example, with the route `/books/:id(.:format)`, `/books/1?format=pdf` now gives `format: "pdf"`, not `format: nil`. (@timriley in #320)
+- Include a form body in `env["router.params"]` when its content type has a space or comma after the media type, such as `application/x-www-form-urlencoded ; charset=utf-8`. The router now reads the media type the same way as Rack, `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
+- In a mounted router, don't let a query string or body param replace a path param from the mount in `env["router.params"]`. For example, with a router mounted at `/stations/:station_id`, `/stations/5/books/1?station_id=9` now gives `station_id: "5"`, not `station_id: "9"`. This is the same as in `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
 
 ### Security
 

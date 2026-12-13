@@ -64,6 +64,23 @@ module Hanami
         end
       end
 
+      # Merges the path params into the given params, giving the path params priority. Returns the
+      # given params, changed in place.
+      #
+      # A nil path param comes from an optional segment that did not match, such as `(.:format)` in
+      # a request for `/books/1`. It has no value to protect, so it does not replace a param of the
+      # same name from another source.
+      #
+      # @param params [Hash] the params to merge into, with symbol keys
+      # @param path_params [Hash] the path params, with symbol keys
+      #
+      # @return [Hash] the given params
+      #
+      # @api private
+      def self.merge_path_params(params, path_params)
+        params.merge!(path_params) { |_key, other_value, path_value| path_value.nil? ? other_value : path_value }
+      end
+
       # Errors Rack raises when it cannot parse a query string or request body.
       #
       # Rack 3.1 and later mark all of these with the `Rack::BadRequest` module.
@@ -136,10 +153,10 @@ module Hanami
       # @since 3.1.0
       # @api public
       def to_h
-        @to_h ||= (env[Router::PARAMS] || EMPTY_PARAMS)
-          .merge(query)
-          .merge(body)
-          .merge!(path) { |_key, other_value, path_value| path_value.nil? ? other_value : path_value }
+        @to_h ||= Params.merge_path_params(
+          (env[Router::PARAMS] || EMPTY_PARAMS).merge(query).merge(body),
+          path
+        )
       end
 
       # Returns the value for the given key from all the params.
@@ -186,7 +203,8 @@ module Hanami
       #
       # If a body parser middleware (see {Hanami::Middleware::BodyParser}) has parsed the body,
       # returns its result. A parsed body that is not a Hash (such as a JSON array) is returned
-      # under the `:_` key. Otherwise returns the fields of a form body
+      # under the `:_` key. Hashes in the parsed body have symbol keys, including hashes inside
+      # arrays. Otherwise returns the fields of a form body
       # (`application/x-www-form-urlencoded` or `multipart/form-data`), including any uploaded
       # files.
       #
@@ -200,7 +218,7 @@ module Hanami
         @body ||=
           if env.key?(Router::ROUTER_PARSED_BODY)
             parsed_body = env[Router::ROUTER_PARSED_BODY]
-            parsed_body.is_a?(::Hash) ? _parse { parsed_body } : {_: parsed_body}
+            _parse { parsed_body.is_a?(::Hash) ? parsed_body : {Router::FALLBACK_PARAMS_KEY => parsed_body} }
           elsif _form_body?
             _parse { _rack_request.POST }
           else
