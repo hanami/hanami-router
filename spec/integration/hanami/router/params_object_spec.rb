@@ -66,6 +66,16 @@ RSpec.describe Hanami::Router::Params do
     expect(params.to_h).to eq(title: "Dune", id: "1")
   end
 
+  it "does not let a nil path param from an optional segment override a body param" do
+    e = endpoint
+    router = Hanami::Router.new { patch "/books/:id(.:format)", to: e }
+    app = Hanami::Middleware::BodyParser.new(router, :json)
+    params = request_params(app, "/books/1", method: "PATCH", "CONTENT_TYPE" => "application/json", input: %({"format": "pdf"}))
+
+    expect(params.path).to eq(id: "1", format: nil)
+    expect(params.to_h).to eq(format: "pdf", id: "1")
+  end
+
   it "has multipart form fields and files" do
     path = Pathname.new(Dir.pwd).join("spec", "support", "fixtures", "foo.xml").realpath
     data = Rack::Multipart.build_multipart("title" => "Dune", "file" => Rack::Multipart::UploadedFile.new(path))

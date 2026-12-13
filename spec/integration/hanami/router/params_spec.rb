@@ -309,6 +309,14 @@ RSpec.describe "Params" do
       expect(env["router.params"]).to eq(id: expected)
     end
 
+    it "does not let a nil path param from an optional segment override a query string param" do
+      router = Hanami::Router.new { get "/books/:id(.:format)", to: ->(*) { [200, {}, ["OK"]] } }
+      env = Rack::MockRequest.env_for("/books/1?format=pdf")
+      router.call(env)
+
+      expect(env["router.params"]).to eq(format: "pdf", id: "1")
+    end
+
     # When a key is not valid UTF-8, the router merges the params from each source on its own,
     # leaving out the source with the bad key. This must keep the same priority.
     context "when the params from one source are left out" do
