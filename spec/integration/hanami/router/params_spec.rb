@@ -204,6 +204,10 @@ RSpec.describe "Params" do
     end
   end
 
+  # The router does not parse a multipart body while routing, on purpose. Parsing it reads the
+  # whole body and writes any files to disk, and this is too much work to do for every request
+  # before an endpoint even runs. An endpoint that needs the body can parse it itself, such as with
+  # Hanami::Router::Params, or a body parser middleware can parse it first.
   context "multipart payload without body parser" do
     # See: https://github.com/hanami/router/issues/296
     it "doesn't merge a multipart body into params" do
@@ -211,6 +215,32 @@ RSpec.describe "Params" do
       subject.call(env)
 
       expect(env["router.params"]).to eq({})
+    end
+
+    it "doesn't parse a multipart body, but leaves it for the endpoint to parse" do
+      parsed_before_endpoint = nil
+      body_params = nil
+      router = Hanami::Router.new do
+        patch "/user/:id/update", to: ->(env) {
+          parsed_before_endpoint = env.key?("rack.request.form_hash") || env["rack.input"].pos != 0
+          body_params = Hanami::Router::Params.new(env).body
+          [200, {}, ["OK"]]
+        }
+      end
+      data = Rack::Multipart.build_multipart("title" => "Body", "file" => Rack::Multipart::UploadedFile.new(fixture_path("foo.xml")))
+      env = Rack::MockRequest.env_for(
+        "/user/23/update?title=Query",
+        method: "PATCH",
+        input: data,
+        "CONTENT_TYPE" => "multipart/form-data; boundary=#{Rack::Multipart::MULTIPART_BOUNDARY}",
+        "CONTENT_LENGTH" => data.bytesize.to_s
+      )
+      router.call(env)
+
+      expect(env["router.params"]).to eq(title: "Query", id: "23")
+      expect(parsed_before_endpoint).to be(false)
+      expect(body_params[:title]).to eq("Body")
+      expect(body_params[:file][:filename]).to eq("foo.xml")
     end
   end
 
