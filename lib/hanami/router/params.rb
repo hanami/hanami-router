@@ -48,6 +48,8 @@ module Hanami
       # @api private
       # @since 2.0.0
       def self.deep_symbolize(params)
+        # For performance in requests with a query string or form body: transform_keys and
+        # transform_values! cost less per key than building a new hash with each_with_object.
         params.transform_keys(&:to_sym).transform_values! do |value|
           case value
           when ::Hash
