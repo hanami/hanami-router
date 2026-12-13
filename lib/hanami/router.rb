@@ -1563,10 +1563,17 @@ module Hanami
     # @since 2.0.0
     # @api private
     def _not_allowed_variable(env)
+      return if @variable.empty?
+
+      # For performance, since this runs for every request that matches no route: split the path
+      # once and look up the same segments in each HTTP method's trie, rather than splitting it
+      # again for each method.
+      path_info = env[::Rack::PATH_INFO]
+      segments = Trie.segments(path_info)
       found = []
 
       @variable.each do |http_method, routes|
-        next if routes.find(env[::Rack::PATH_INFO]).nil?
+        next if routes.find(path_info, segments).nil?
 
         found << http_method
       end
