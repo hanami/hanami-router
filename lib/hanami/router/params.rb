@@ -122,6 +122,9 @@ module Hanami
       # overrides a body or query param of the same name, and a body param overrides a query param
       # of the same name.
       #
+      # A path param with a nil value (from an optional segment that did not match, such as
+      # `(.:format)`) does not override a param of the same name from another source.
+      #
       # Params that earlier middleware put in `env["router.params"]` are also included, with the
       # lowest precedence.
       #
@@ -135,7 +138,7 @@ module Hanami
         @to_h ||= (env[Router::PARAMS] || EMPTY_PARAMS)
           .merge(query)
           .merge(body)
-          .merge(path)
+          .merge!(path) { |_key, other_value, path_value| path_value.nil? ? other_value : path_value }
       end
 
       # Returns the value for the given key from all the params.

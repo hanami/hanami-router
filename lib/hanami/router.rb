@@ -1438,7 +1438,7 @@ module Hanami
         end
     end
 
-    # Returns the params from the form body, the query string and the path, with symbol keys.
+    # Returns combined params from the form body, the query string and the path, with symbol keys.
     #
     # @api private
     def _request_params(env, body, query_string, params)
@@ -1447,12 +1447,16 @@ module Hanami
       # again to symbolize its keys.
       query = _parse_query(query_string)
       request_params = body.equal?(EMPTY_HASH) ? query : body.merge!(query)
-      request_params.merge!(params) if params
 
-      Params.deep_symbolize(request_params)
-    rescue EncodingError
-      # The merges above changed the parsed body and query, so parse them again. This is rare.
-      _merge_valid_params(_form_urlencoded_body(env), _parse_query(query_string), params)
+      request_params =
+        begin
+          Params.deep_symbolize(request_params)
+        rescue EncodingError
+          # The merge above changed the parsed body, so parse it again. This is rare.
+          _merge_valid_params(_form_urlencoded_body(env), query)
+        end
+
+      _merge_path_params(request_params, params)
     end
 
     # Merges the request's params into the params from earlier middleware.
@@ -1467,15 +1471,15 @@ module Hanami
       query = _parse_query(env[::Rack::QUERY_STRING])
 
       request_params = earlier.merge(body).merge!(query)
-      request_params.merge!(params) if params
 
-      env[PARAMS] =
+      request_params =
         begin
           Params.deep_symbolize(request_params)
         rescue EncodingError
-          _merge_valid_params(earlier, body, query, params)
+          _merge_valid_params(earlier, body, query)
         end
 
+      env[PARAMS] = _merge_path_params(request_params, params)
       env
     end
 
@@ -1522,8 +1526,8 @@ module Hanami
         content_type.start_with?(FORM_URLENCODED_MEDIA_TYPE_PREFIX)
     end
 
-    # Merges the params from each of the given sources (such as the form body, the query string and
-    # the path), with symbol keys. The params from later sources take priority.
+    # Merges the params from each of the given sources (such as the form body and the query string),
+    # with symbol keys. The params from later sources take priority.
     #
     # Leaves out the params from any source with a key that is not valid UTF-8, since that key
     # cannot become a symbol. As with {#_parse_query}, this lets the request reach its endpoint,
@@ -1538,6 +1542,20 @@ module Hanami
       rescue EncodingError
         next
       end
+    end
+
+    # Merges the path params into the request's other params, giving the path params priority.
+    # Returns the request params, changed in place.
+    #
+    # A nil path param comes from an optional segment that did not match, such as `(.:format)` in a
+    # request for `/books/1`. It has no value to protect, so it does not replace a param of the same
+    # name from another source.
+    #
+    # @api private
+    def _merge_path_params(request_params, path_params)
+      return request_params unless path_params
+
+      request_params.merge!(path_params) { |_key, other_value, path_value| path_value.nil? ? other_value : path_value }
     end
 
     # @since 2.0.0

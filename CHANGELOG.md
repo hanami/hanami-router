@@ -78,6 +78,7 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
   Block endpoints respond with 400 Bad Request when they read `params`, `query_params` or `body_params`. Other endpoints can use `Hanami::Router::Params`, which raises `Hanami::Router::ParamsParsingError` for params it can't parse.
 
   When using the router in a full Hanami app, Hanami actions already respond with 400 Bad Request, or run your `config.handle_exception` handler for `Hanami::Action::ParamsParsingError`.
+- Don't let an optional path segment that doesn't match erase a query string or form param of the same name in `env["router.params"]` and block endpoint `params`. For example, with the route `/books/:id(.:format)`, `/books/1?format=pdf` now gives `format: "pdf"`, not `format: nil`. (@timriley in #320)
 
 ### Security
 
