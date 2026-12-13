@@ -427,6 +427,23 @@ RSpec.describe "Params" do
       expect(results.map { |router_params, _| router_params[:title] }).to eq(%w[Form JSON])
     end
 
+    it "gives the path params of a mount priority over query string and body params" do
+      seen = []
+      inner = Hanami::Router.new do
+        patch "/books/:id", to: ->(env) {
+          seen << [env["router.params"], Hanami::Router::Params.new(env).to_h]
+          [200, {}, ["OK"]]
+        }
+      end
+      outer = Hanami::Router.new { mount inner, at: "/stations/:station_id" }
+      env = Rack::MockRequest.env_for("/stations/5/books/1?station_id=9&page=2", method: "PATCH", params: {station_id: "8", title: "Body"})
+      outer.call(env)
+      router_params, params_to_h = seen.last
+
+      expect(router_params).to eq(station_id: "5", page: "2", title: "Body", id: "1")
+      expect(router_params).to eq(params_to_h)
+    end
+
     it "gives a parsed body priority over query string params, without a body parser, and does not change it" do
       env = Rack::MockRequest.env_for("/user/23/update?title=Query&page=2", method: "PATCH", "CONTENT_TYPE" => "application/json")
       env["router.parsed_body"] = {"title" => "Body"}
@@ -498,6 +515,29 @@ RSpec.describe "Params" do
         params = call_with_body_parser(:json, "/user/23/update?%ff=1&title=Query", %({"title":"Body","page":"2"}))
 
         expect(params).to eq(title: "Body", page: "2", id: "23")
+      end
+
+      it "gives path params priority over body and query string params in a mounted router" do
+        seen = []
+        inner = Hanami::Router.new do
+          patch "/books/:id", to: ->(env) {
+            seen << [env["router.params"], Hanami::Router::Params.new(env).to_h]
+            [200, {}, ["OK"]]
+          }
+        end
+        outer = Hanami::Router.new { mount inner, at: "/stations/:station_id" }
+        app = Hanami::Middleware::BodyParser.new(outer, :json)
+        env = Rack::MockRequest.env_for(
+          "/stations/5/books/1?title=Query&page=2&station_id=9",
+          method: "PATCH",
+          input: %({"title":"Body","station_id":"8"}),
+          "CONTENT_TYPE" => "application/json"
+        )
+        app.call(env)
+        router_params, params_to_h = seen.last
+
+        expect(router_params).to eq(title: "Body", station_id: "5", page: "2", id: "1")
+        expect(router_params).to eq(params_to_h)
       end
     end
 

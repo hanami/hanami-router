@@ -1399,7 +1399,10 @@ module Hanami
       # The router captures path params with symbol keys, into a new hash for each request (or a
       # frozen empty hash for a fixed route), so the hash can be given to the endpoint as it is.
       path_params = params.nil? || params.empty? ? nil : params
-      _set_path_params(env, path_params)
+
+      # In a mounted router, the path params also hold those from the mount prefix. Merge them all,
+      # so a query or body param cannot replace a path param from the mount.
+      params = _set_path_params(env, path_params)
 
       earlier = env[PARAMS]
       query_string = env[::Rack::QUERY_STRING]
@@ -1416,12 +1419,12 @@ module Hanami
 
       query = no_query ? EMPTY_HASH : _parse_query(query_string)
 
-      env[PARAMS] = _request_params(env, query, params || EMPTY_HASH, earlier)
+      env[PARAMS] = _request_params(env, query, params, earlier)
       env
     end
 
     # Sets the path params for the endpoint, given as a Hash with symbol keys, or nil if there are
-    # none.
+    # none. Returns all the path params now in the env.
     #
     # A mounted app or nested router routes the request again, with its own path params. Add these
     # to the path params from the outer router, so a param in a mount prefix (such as
