@@ -57,7 +57,11 @@ module Hanami
         @env[::Rack::PATH_INFO]
       end
 
-      # Returns the route's path params.
+      # Returns all the params for the request, as in `env["router.params"]`, with symbol keys:
+      # those from earlier middleware, the query string, the request body and the path. Each
+      # source overrides the ones before it.
+      #
+      # Use {#path_params} for the params from the path only.
       #
       # @return [Hash]
       #

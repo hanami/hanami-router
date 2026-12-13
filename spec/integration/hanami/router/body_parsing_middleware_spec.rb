@@ -101,6 +101,85 @@ RSpec.describe "Body parsing" do
     end
   end
 
+  # The body parser only parses the body, into router.parsed_body. The router then merges it into
+  # router.params with the other params. So router.params has the body params wherever the body
+  # parser runs before the router builds them. The body's title beats the query string's, and the
+  # path's id beats the body's.
+  context "in each place the body parser can run before the router" do
+    let(:seen) { [] }
+    let(:endpoint) { ->(env) { seen << env["router.params"]; [200, {}, ["OK"]] } }
+    let(:expected) { {title: "Body", page: "2", id: "1"} }
+
+    def json_request(app, path)
+      env = Rack::MockRequest.env_for(path, method: "PATCH", input: %({"title":"Body","id":"9"}), "CONTENT_TYPE" => "application/json")
+      app.call(env)
+      seen.last
+    end
+
+    it "works in front of the router" do
+      router = Hanami::Router.new.tap { |r| r.patch "/books/:id", to: endpoint }
+      app = Hanami::Middleware::BodyParser.new(router, :json)
+
+      expect(json_request(app, "/books/1?title=Query&page=2")).to eq(expected)
+    end
+
+    it "works as router middleware" do
+      e = endpoint
+      router = Hanami::Router.new do
+        use Hanami::Middleware::BodyParser, :json
+        patch "/books/:id", to: e
+      end
+
+      expect(json_request(router, "/books/1?title=Query&page=2")).to eq(expected)
+    end
+
+    it "works as scope middleware" do
+      e = endpoint
+      router = Hanami::Router.new do
+        scope "api" do
+          use Hanami::Middleware::BodyParser, :json
+          patch "/books/:id", to: e
+        end
+      end
+
+      expect(json_request(router, "/api/books/1?title=Query&page=2")).to eq(expected)
+    end
+
+    it "works in front of a mounted router" do
+      inner = Hanami::Router.new.tap { |r| r.patch "/:id", to: endpoint }
+      app = Hanami::Middleware::BodyParser.new(inner, :json)
+      router = Hanami::Router.new { mount app, at: "/books" }
+
+      expect(json_request(router, "/books/1?title=Query&page=2")).to eq(expected)
+    end
+  end
+
+  # Without a router after the body parser, nothing merges the body into router.params. The app
+  # can read the body with Hanami::Router::Params, or from router.parsed_body.
+  context "with no router after the body parser" do
+    let(:seen) { [] }
+    let(:endpoint) { ->(env) { seen << [env["router.params"], Hanami::Router::Params.new(env).body]; [200, {}, ["OK"]] } }
+
+    def json_request(app, path)
+      env = Rack::MockRequest.env_for(path, method: "PATCH", input: %({"title":"Body"}), "CONTENT_TYPE" => "application/json")
+      app.call(env)
+      seen.last
+    end
+
+    it "leaves the body out of router.params, in front of a mounted app" do
+      app = Hanami::Middleware::BodyParser.new(endpoint, :json)
+      router = Hanami::Router.new { mount app, at: "/books/:id" }
+
+      expect(json_request(router, "/books/1?page=2")).to eq([{page: "2", id: "1"}, {title: "Body"}])
+    end
+
+    it "doesn't set router.params, without a router" do
+      app = Hanami::Middleware::BodyParser.new(endpoint, :json)
+
+      expect(json_request(app, "/books/1?page=2")).to eq([nil, {title: "Body"}])
+    end
+  end
+
   context "XML" do
     it "is successful (XML)" do
       body     = StringIO.new(%(<name>LG</name>).encode(Encoding::ASCII_8BIT))

@@ -20,23 +20,29 @@ RSpec.describe Hanami::Middleware::BodyParser do
       let(:body)         { %({"attribute":"ok"}) }
       let(:content_type) { "application/json" }
 
-      it "parses params from body" do
-        expect(env["router.params"]).to eq(attribute: "ok")
-      end
-
       it "stores parsed body" do
         expect(env["router.parsed_body"]).to eq("attribute" => "ok")
       end
 
-      describe "with non hash body" do
-        let(:body) { %(["foo"]) }
+      # The router reads the parsed body, and merges it into router.params with the other params.
+      it "does not set router.params" do
+        expect(env.keys).not_to include("router.params")
+      end
 
-        it "parses params from body" do
-          expect(env["router.params"]).to eq("_" => ["foo"])
-        end
+      it "does not change router.params set before it" do
+        earlier = {draft: "1"}.freeze
+        env = Rack::MockRequest.env_for("/", method: "POST", "CONTENT_TYPE" => content_type, input: body)
+        env["router.params"] = earlier
+        middleware.call(env)
+
+        expect(env["router.params"]).to equal(earlier)
+      end
+
+      describe "with non hash body" do
+        let(:body) { %([{"foo":"bar"}]) }
 
         it "stores parsed body" do
-          expect(env["router.parsed_body"]).to eq(["foo"])
+          expect(env["router.parsed_body"]).to eq([{"foo" => "bar"}])
         end
       end
 
@@ -52,10 +58,6 @@ RSpec.describe Hanami::Middleware::BodyParser do
       let(:body)         { %({"data": {"attribute":"ok"}}) }
       let(:content_type) { "application/vnd.api+json" }
 
-      it "parses params from body" do
-        expect(env["router.params"]).to eq(data: {attribute: "ok"})
-      end
-
       it "stores parsed body" do
         expect(env["router.parsed_body"]).to eq("data" => {"attribute" => "ok"})
       end
@@ -64,8 +66,7 @@ RSpec.describe Hanami::Middleware::BodyParser do
       context "when payload contains '%'" do
         let(:body) { %({"foo": "%"}) }
 
-        it "parses params from body" do
-          expect(env["router.params"]).to eq(foo: "%")
+        it "parses the body" do
           expect(env["router.parsed_body"]).to eq("foo" => "%")
         end
       end

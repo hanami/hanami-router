@@ -165,6 +165,20 @@ RSpec.describe "Params" do
 
       expect(env["router.params"]).to eq(foo: "100% bar")
     end
+
+    it "keeps the path params of a mount, when the mounted router uses a body parser" do
+      e = endpoint
+      inner = Hanami::Router.new do
+        use Hanami::Middleware::BodyParser, :json
+        patch "/books/:id", to: e
+      end
+      outer = Hanami::Router.new { mount inner, at: "/stations/:station_id" }
+      env = Rack::MockRequest.env_for("/stations/5/books/1?page=2", method: "PATCH", input: %({"title":"Body"}), "CONTENT_TYPE" => "application/json")
+      outer.call(env)
+
+      expect(env["router.params"]).to eq(station_id: "5", page: "2", title: "Body", id: "1")
+      expect(env["router.params"]).to eq(Hanami::Router::Params.new(env).to_h)
+    end
   end
 
   context "JSON payload without body parser" do
@@ -179,6 +193,14 @@ RSpec.describe "Params" do
       subject.call(env)
 
       expect(env["router.params"]).to eq(from: "ui")
+    end
+
+    it "has only the path params, in a new hash, for a JSON body without a query string" do
+      env = Rack::MockRequest.env_for("/user/23/update", method: "PATCH", input: %({"foo":"bar"}), "CONTENT_TYPE" => "application/json")
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(id: "23")
+      expect(env["router.params"]).not_to equal(env["router.path_params"])
     end
   end
 
@@ -301,12 +323,120 @@ RSpec.describe "Params" do
       expect(env["router.params"]).to eq(id: expected)
     end
 
-    it "gives second level priority to query string variables" do
-      expected = "23"
-      env = Rack::MockRequest.env_for("/submit?id=#{expected}", method: "POST", params: {id: 2})
+    it "gives second level priority to form body params" do
+      env = Rack::MockRequest.env_for("/submit?id=23&page=2", method: "POST", params: {id: "2"})
       subject.call(env)
 
-      expect(env["router.params"]).to eq(id: expected)
+      expect(env["router.params"]).to eq(id: "2", page: "2")
+    end
+
+    it "gives params set before routing the lowest priority" do
+      env = Rack::MockRequest.env_for("/user/23/update?title=Query&page=2", method: "PATCH", params: {page: "3"})
+      env["router.params"] = {"title" => "Earlier", "page" => "1", "id" => "2", "draft" => "true"}
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(title: "Query", page: "3", id: "23", draft: "true")
+    end
+
+    it "gives the same params as Hanami::Router::Params#to_h" do
+      results = []
+      router = Hanami::Router.new do
+        use Hanami::Middleware::BodyParser, :json
+        patch "/user/:id/update", to: ->(env) {
+          results << [env["router.params"], Hanami::Router::Params.new(env).to_h]
+          [200, {}, ["OK"]]
+        }
+      end
+
+      router.call(Rack::MockRequest.env_for("/user/23/update?title=Query&page=2&id=1", method: "PATCH", params: {title: "Form", id: "2"}))
+      router.call(
+        Rack::MockRequest.env_for(
+          "/user/23/update?title=Query&page=2&id=1",
+          method: "PATCH",
+          input: %({"title":"JSON","id":"2"}),
+          "CONTENT_TYPE" => "application/json"
+        )
+      )
+
+      expect(results.length).to eq(2)
+      results.each do |router_params, params_to_h|
+        expect(router_params).to eq(params_to_h)
+      end
+      expect(results.map { |router_params, _| router_params[:title] }).to eq(%w[Form JSON])
+    end
+
+    it "gives a parsed body priority over query string params, without a body parser, and does not change it" do
+      env = Rack::MockRequest.env_for("/user/23/update?title=Query&page=2", method: "PATCH", "CONTENT_TYPE" => "application/json")
+      env["router.parsed_body"] = {"title" => "Body"}
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(title: "Body", page: "2", id: "23")
+      expect(env["router.parsed_body"]).to eq("title" => "Body")
+    end
+
+    it "gives a parsed body with symbol keys priority over query string params, without a body parser" do
+      env = Rack::MockRequest.env_for("/user/23/update?title=Query&page=2", method: "PATCH", "CONTENT_TYPE" => "application/json")
+      env["router.parsed_body"] = {title: "Body"}
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(title: "Body", page: "2", id: "23")
+      expect(env["router.params"]).to eq(Hanami::Router::Params.new(env).to_h)
+    end
+
+    it "gives a parsed body that is not a Hash priority over the _ query string param, without a body parser" do
+      env = Rack::MockRequest.env_for("/user/23/update?_=Query&page=2", method: "PATCH", "CONTENT_TYPE" => "application/json")
+      env["router.parsed_body"] = ["Body"]
+      subject.call(env)
+
+      expect(env["router.params"]).to eq(_: ["Body"], page: "2", id: "23")
+      expect(env["router.params"]).to eq(Hanami::Router::Params.new(env).to_h)
+    end
+
+    # The body parser only parses the body, into router.parsed_body. The router merges it into
+    # router.params, after any params set before the body parser and the query string.
+    context "with a body parser in front of the router" do
+      def call_with_body_parser(parser, path, input, content_type: "application/json", before: nil)
+        app = Hanami::Middleware::BodyParser.new(router, [parser])
+        env = Rack::MockRequest.env_for(path, method: "PATCH", input:, "CONTENT_TYPE" => content_type)
+        env["router.params"] = before if before
+        app.call(env)
+        env["router.params"]
+      end
+
+      it "gives params set before the body parser the lowest priority" do
+        params = call_with_body_parser(:json, "/user/23/update?title=Query&page=2", %({"title":"Body"}), before: {title: "Earlier", page: "1", draft: "1"})
+
+        expect(params).to eq(title: "Body", page: "2", draft: "1", id: "23")
+      end
+
+      it "gives body params priority over query string params, for a body with nested params" do
+        params = call_with_body_parser(:json, "/user/23/update?book[title]=Query&book[year]=1965", %({"book":{"title":"Body"}}))
+
+        expect(params).to eq(book: {title: "Body"}, id: "23")
+      end
+
+      it "gives body params priority over query string params, for a parser that gives symbol keys" do
+        parser = Class.new(Hanami::Middleware::BodyParser::Parser) do
+          def self.media_types = ["application/x-symbols"]
+
+          def parse(body, *) = {title: body}
+        end
+        params = call_with_body_parser(parser, "/user/23/update?title=Query&page=2", "Body", content_type: "application/x-symbols")
+
+        expect(params).to eq(title: "Body", page: "2", id: "23")
+      end
+
+      it "gives a body that is not a Hash priority over only the _ query string param" do
+        params = call_with_body_parser(:json, "/user/23/update?_=Query&page=2", %(["Body"]))
+
+        expect(params).to eq(_: ["Body"], page: "2", id: "23")
+      end
+
+      it "leaves out a query string with a key that is not valid UTF-8, and keeps the body params" do
+        params = call_with_body_parser(:json, "/user/23/update?%ff=1&title=Query", %({"title":"Body","page":"2"}))
+
+        expect(params).to eq(title: "Body", page: "2", id: "23")
+      end
     end
 
     it "does not let a nil path param from an optional segment override a query string param" do
@@ -339,6 +469,14 @@ RSpec.describe "Params" do
         subject.call(env)
 
         expect(env["router.params"]).to eq(title: "Query", page: "1", id: "23")
+      end
+
+      it "gives form body params priority over query string params" do
+        env = Rack::MockRequest.env_for("/user/23/update?title=Query&page=2", method: "PATCH", params: {title: "Body"})
+        env["router.params"] = {"\xFF" => "1"}
+        subject.call(env)
+
+        expect(env["router.params"]).to eq(title: "Body", page: "2", id: "23")
       end
     end
   end
