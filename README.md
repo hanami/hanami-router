@@ -197,6 +197,21 @@ Hanami::Router.new do
 end
 ```
 
+### Middleware:
+
+Call `use` to add Rack middleware to the router. Outside any scope, the middleware runs for every request, before the router chooses a route. Inside a scope, it runs only for the routes in that scope, after the router chooses the route.
+
+```ruby
+Hanami::Router.new do
+  use Rack::MethodOverride
+
+  scope "admin" do
+    use AdminAuthentication
+    get "/", to: AdminDashboard.new
+  end
+end
+```
+
 ### Duck typed endpoints:
 
 Everything that responds to `#call` is invoked as it is:
@@ -225,9 +240,18 @@ router.call(Rack::MockRequest.env_for("/unknown")).status # => 499
 
 ### Params
 
-Inside a block endpoint, `params` returns all the params for the request, with symbol keys. Path params override body params of the same name, and body params override query string params of the same name.
+The router gives your endpoints the params from the request path, the query string and the request body, with symbol keys.
 
-You can also read each source on its own: `path_params`, `query_params` and `body_params`. The query string and body are parsed only when you first ask for them. If they cannot be parsed, the endpoint returns 400 Bad Request.
+Block endpoints and `Hanami::Router::Params` parse form bodies for you. This includes `application/x-www-form-urlencoded` bodies and `multipart/form-data` bodies with file uploads. You need a [body parser](#body-parsers) only for other types of body, such as JSON.
+
+#### Params in block endpoints
+
+Inside a block endpoint, `params` returns all the params for the request. If two sources have a param with the same name, this order applies:
+
+1. Path params override body params and query string params.
+2. Body params override query string params.
+
+You can also read each source on its own: `path_params`, `query_params` and `body_params`. The query string and body are parsed only when you first ask for them.
 
 The hashes these methods return belong to the current request, and you can change them. `path_params` returns the same hash as `env["router.path_params"]`, so changes to it show up there too.
 
@@ -243,7 +267,7 @@ Hanami::Router.new do
 end
 ```
 
-`body_params` includes the fields and files from a multipart form, so a file upload works without any body parser:
+`body_params` includes the fields and files from a multipart form. So a file upload works without a body parser:
 
 ```ruby
 Hanami::Router.new do
@@ -254,7 +278,9 @@ Hanami::Router.new do
 end
 ```
 
-In any other endpoint, use `Hanami::Router::Params` for the same params:
+#### Params in other endpoints
+
+In any other endpoint, use `Hanami::Router::Params` to get the same params. It uses the same order as block endpoints.
 
 ```ruby
 Hanami::Router.new do
@@ -271,43 +297,44 @@ Hanami::Router.new do
 end
 ```
 
-If the query string or body cannot be parsed, `Params` raises `Hanami::Router::ParamsParsingError`. Rescue this in your endpoint to return 400 Bad Request.
+#### Params that can't be parsed
 
-The path params alone are also in `env["router.path_params"]`.
+Sometimes the query string or the form body can't be parsed (for example, `?q=%zz`). The router still calls the endpoint, and the endpoint decides what to do.
 
-`env["router.params"]` holds path params, query string params and form-urlencoded body params together, so it can't tell you where a param came from.
+A block endpoint responds with 400 Bad Request when it reads `params`, `query_params` or `body_params`. `path_params` still works.
+
+`Hanami::Router::Params` raises `Hanami::Router::ParamsParsingError`. Rescue this error to send your own response:
+
+```ruby
+Hanami::Router.new do
+  get "/search", to: ->(env) do
+    params = Hanami::Router::Params.new(env)
+    [200, {}, ["Results for #{params[:q]}"]]
+  rescue Hanami::Router::ParamsParsingError
+    [400, {}, ["Bad Request"]]
+  end
+end
+```
+
+#### Params in the Rack env
+
+The router also puts params in the Rack env:
+
+- `env["router.path_params"]` holds only the path params. Use it to tell a path param from a query string or body param with the same name.
+- `env["router.params"]` holds the path params, the query string params, the params from a form-urlencoded body, and the params from a [body parser](#body-parsers), all in one hash.
+
+`env["router.params"]` uses the same order as the params above. But it is different in these ways:
+
+- It does not include the fields or files from a multipart body.
+- If the router can't parse the query string or the form body, it leaves all of it out of this hash. It does not raise an error.
+
+For these reasons, we recommend `Hanami::Router::Params` for endpoints that are not blocks.
 
 ### Body Parsers
 
-Rack ignores request bodies unless they come from a form submission.
-This means some configuration is required for requests that either
-include multipart form data, or body text of a different content type.
-
-__Hanami::Router__ includes a feature enables body parsing for specific MIME Types.
-It comes with a built-in multipart form parser, a JSON parser, and also
-the ability to pass custom parsers.
-
-#### Multipart Form Parsing
-
-To enable multipart form parameters in Hanami, include the following
-code in your `config.ru` file:
-
-```
-require "hanami/middleware/body_parser"
-use Hanami::Middleware::BodyParser, :form
-```
-
-⚠️ **If you're working with file upload forms, you'll almost certainly want to
-enable this parser because things will not work as expected otherwise.** ⚠️
-
+Block endpoints and `Hanami::Router::Params` parse form bodies for you (see [Params](#params)). For other types of body, such as JSON, add `Hanami::Middleware::BodyParser`. It has a built-in JSON parser, and you can give it your own parsers.
 
 #### JSON Parsing
-
-If we have a JSON endpoint, the payload isn't available in the params hash:
-
-```ruby
-Rack::Request.new(env).params # => {}
-```
 
 ```ruby
 # frozen_string_literal: true
@@ -316,34 +343,43 @@ require "hanami/router"
 require "hanami/middleware/body_parser"
 
 app = Hanami::Router.new do
-  patch "/books/:id", to: ->(env) { [200, {}, [env["router.params"].inspect]] }
+  use Hanami::Middleware::BodyParser, :json
+
+  patch "/books/:id" do
+    params.inspect
+  end
 end
 
-use Hanami::Middleware::BodyParser, :json
 run app
 ```
 
 ```shell
-curl http://localhost:2300/books/1    \
+curl http://localhost:9292/books/1    \
   -H "Content-Type: application/json" \
-  -H "Accept: application/json"       \
   -d '{"published":"true"}'           \
   -X PATCH
 
-# => [200, {}, ["{:published=>\"true\",:id=>\"1\"}"]]
+# => {published: "true", id: "1"}
 ```
 
-If the json can't be parsed an exception is raised:
+The JSON parser reads bodies with the type `application/json` or `application/vnd.api+json`. You get the parsed body from `body_params` and `params` in block endpoints, from `Hanami::Router::Params#body`, and in `env["router.params"]`. If the JSON is not an object (for example, an array), you get it under the `:_` key.
 
-```ruby
-Hanami::Middleware::BodyParser::BodyParsingError
-```
+You can also add the body parser:
 
-##### `multi_json`
+- Inside a `scope`, so that it runs only for the routes in that scope.
+- In `config.ru`, in front of the router (`use Hanami::Middleware::BodyParser, :json` before `run app`).
 
-If you want to use a different JSON backend, include `multi_json` in your `Gemfile`.
+If the body parser can't parse the JSON, it raises `Hanami::Middleware::BodyParser::BodyParsingError`. This occurs before the router calls the endpoint, so a block endpoint does not respond with 400 for it. To send your own response, rescue the error in a middleware that you add before the body parser.
+
+#### Form Parsing
+
+You don't need a body parser for form bodies. There is a built-in `:form` parser for multipart bodies. Use it only if your endpoints read multipart fields from `env["router.params"]`. You can use `Hanami::Router::Params` instead.
+
+If you use the `:form` parser and it can't parse a multipart body, it raises `BodyParsingError`. Without the `:form` parser, block endpoints respond with 400 Bad Request for that body.
 
 #### Custom Parsers
+
+A parser gives its media types from `.media_types`. Its `#parse` method gets the body and the Rack env, and returns a Hash.
 
 ```ruby
 # frozen_string_literal: true
@@ -353,34 +389,36 @@ require "hanami/middleware/body_parser"
 
 # See Hanami::Middleware::BodyParser::Parser
 class XmlParser < Hanami::Middleware::BodyParser::Parser
-  def mime_types
+  def self.media_types
     ["application/xml", "text/xml"]
   end
 
-  # Parse body and return a Hash
-  def parse(body)
+  # Parse the body and return a Hash
+  def parse(body, env)
     # parse xml
-  rescue SomeXmlParsingError => e
-    raise Hanami::Middleware::BodyParser::BodyParsingError.new(e)
+  rescue SomeXmlParsingError => exception
+    raise Hanami::Middleware::BodyParser::BodyParsingError, exception.message
   end
 end
 
 app = Hanami::Router.new do
-  patch "/authors/:id", to: ->(env) { [200, {}, [env["router.params"].inspect]] }
+  use Hanami::Middleware::BodyParser, XmlParser
+
+  patch "/authors/:id" do
+    params.inspect
+  end
 end
 
-use Hanami::Middleware::BodyParser, XmlParser
 run app
 ```
 
 ```shell
-curl http://localhost:2300/authors/1 \
+curl http://localhost:9292/authors/1 \
   -H "Content-Type: application/xml" \
-  -H "Accept: application/xml"       \
   -d '<name>LG</name>'               \
   -X PATCH
 
-# => [200, {}, ["{:name=>\"LG\",:id=>\"1\"}"]]
+# => {name: "LG", id: "1"}
 ```
 
 ## Testing
@@ -394,21 +432,22 @@ router = Hanami::Router.new do
   get "/books/:id", to: "books.show", as: :book
 end
 
-route = router.recognize("/books/23")
-route.verb      # "GET"
-route.endpoint  # => "books.show"
-route.params    # => {:id=>"23"}
-route.routable? # => true
+route = router.recognize("/books/23?page=2")
+route.verb        # => "GET"
+route.endpoint    # => "books.show"
+route.params      # => {page: "2", id: "23"}
+route.path_params # => {id: "23"}
+route.routable?   # => true
 
 route = router.recognize(:book, id: 23)
-route.verb      # "GET"
-route.endpoint  # => "books.show"
-route.params    # => {:id=>"23"}
-route.routable? # => true
+route.verb        # => "GET"
+route.endpoint    # => "books.show"
+route.params      # => {id: "23"}
+route.routable?   # => true
 
 route = router.recognize("/books/23", {}, method: :post)
-route.verb      # "POST"
-route.routable? # => false
+route.verb        # => "POST"
+route.routable?   # => false
 ```
 
 ## Contributing
