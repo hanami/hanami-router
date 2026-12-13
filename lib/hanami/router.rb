@@ -1393,25 +1393,24 @@ module Hanami
       path_params = params.nil? || params.empty? ? nil : params
       _set_path_params(env, path_params)
 
-      return _merge_env_params(env, params) if env[PARAMS]
-
+      earlier = env[PARAMS]
       query_string = env[::Rack::QUERY_STRING]
       no_query = query_string.nil? || query_string.empty?
 
-      # For performance: most requests have no query string and no body, so only the path params
-      # count, and there is nothing to parse or merge. Parsing and merging would otherwise cost more
-      # than routing the request. A request without a content type has no form body, so skip even
-      # looking for one.
+      # For performance: most requests have no query string and no body, so there is nothing to
+      # parse. Parsing and merging would otherwise cost more than routing the request. A request
+      # without a content type has no form body, so skip even looking for one.
       body = no_query && env[CONTENT_TYPE].nil? ? EMPTY_HASH : _form_urlencoded_body(env)
+      query = no_query ? EMPTY_HASH : _parse_query(query_string)
 
       env[PARAMS] =
-        if no_query && body.equal?(EMPTY_HASH)
-          # The path params already have symbol keys, so copy them rather than symbolize them again.
-          # Path params from the router are flat Strings (or nil), so a shallow copy is enough to
-          # keep the two hashes apart.
+        if earlier.nil? && no_query && body.equal?(EMPTY_HASH)
+          # Only the path params count. They already have symbol keys, so copy them rather than
+          # symbolize them again. Path params from the router are flat Strings (or nil), so a
+          # shallow copy is enough to keep the two hashes apart.
           path_params ? path_params.dup : {}
         else
-          _request_params(env, body, query_string, params)
+          _request_params(env, body, query, params, earlier)
         end
 
       env
@@ -1438,49 +1437,36 @@ module Hanami
         end
     end
 
-    # Returns combined params from the form body, the query string and the path, with symbol keys.
+    # Returns combined params from earlier middleware (if any), the form body, the query string and
+    # the path, with symbol keys.
     #
     # @api private
-    def _request_params(env, body, query_string, params)
-      # For performance in requests with a query string or form body: the parsed query and body are
-      # new hashes, so merge into them, rather than into an empty hash that would then be copied
-      # again to symbolize its keys.
-      query = _parse_query(query_string)
-      request_params = body.equal?(EMPTY_HASH) ? query : body.merge!(query)
-
+    def _request_params(env, body, query, params, earlier)
       request_params =
-        begin
-          Params.deep_symbolize(request_params)
-        rescue EncodingError
-          # The merge above changed the parsed body, so parse it again. This is rare.
-          _merge_valid_params(_form_urlencoded_body(env), query)
+        if earlier
+          # Merge into a copy, and leave the earlier params unchanged. They may be frozen or shared,
+          # and if a key is not valid UTF-8, they must be merged again on their own (see
+          # #_merge_valid_params).
+          earlier.merge(body).merge!(query)
+        elsif body.equal?(EMPTY_HASH)
+          query
+        else
+          # For performance: the parsed body is a new hash, so merge into it, rather than into an
+          # empty hash that would then be copied again to symbolize its keys.
+          body.merge!(query)
         end
 
-      _merge_path_params(request_params, params)
-    end
-
-    # Merges the request's params into the params from earlier middleware.
-    #
-    # @api private
-    def _merge_env_params(env, params)
-      # Merge into a copy, and leave the earlier params unchanged. They may be frozen or shared, and
-      # if a key is not valid UTF-8, they must be merged again on their own (see
-      # #_merge_valid_params).
-      earlier = env[PARAMS]
-      body = _form_urlencoded_body(env)
-      query = _parse_query(env[::Rack::QUERY_STRING])
-
-      request_params = earlier.merge(body).merge!(query)
-
       request_params =
         begin
           Params.deep_symbolize(request_params)
         rescue EncodingError
+          # Without earlier params, the merge above changed the parsed body, so parse it again.
+          # This is rare.
+          body = _form_urlencoded_body(env) unless earlier
           _merge_valid_params(earlier, body, query)
         end
 
-      env[PARAMS] = _merge_path_params(request_params, params)
-      env
+      _merge_path_params(request_params, params)
     end
 
     # Returns the params from a query string, or an empty hash if Rack cannot parse it.
