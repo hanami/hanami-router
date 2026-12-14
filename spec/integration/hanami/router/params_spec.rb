@@ -444,6 +444,30 @@ RSpec.describe "Params" do
       expect(router_params).to eq(params_to_h)
     end
 
+    # For performance: with no query string or body, the router takes a faster path to build
+    # router.params. It must give the same result as the full path and Params#to_h, including for
+    # any path params already in router.path_params.
+    it "includes path params set before routing, when there is no query string or body" do
+      router = Hanami::Router.new { get "/books/:id", to: ->(*) { [200, {}, ["OK"]] } }
+      env = Rack::MockRequest.env_for("/books/1")
+      env["router.path_params"] = {station_id: "5"}
+      router.call(env)
+
+      expect(env["router.params"]).to eq(station_id: "5", id: "1")
+      expect(env["router.params"]).to eq(Hanami::Router::Params.new(env).to_h)
+      expect(env["router.params"]).not_to equal(env["router.path_params"])
+    end
+
+    it "includes path params set before routing, for a route without path params" do
+      router = Hanami::Router.new { get "/books", to: ->(*) { [200, {}, ["OK"]] } }
+      env = Rack::MockRequest.env_for("/books")
+      env["router.path_params"] = {station_id: "5"}
+      router.call(env)
+
+      expect(env["router.params"]).to eq(station_id: "5")
+      expect(env["router.params"]).not_to equal(env["router.path_params"])
+    end
+
     it "gives a parsed body priority over query string params, without a body parser, and does not change it" do
       env = Rack::MockRequest.env_for("/user/23/update?title=Query&page=2", method: "PATCH", "CONTENT_TYPE" => "application/json")
       env["router.parsed_body"] = {"title" => "Body"}

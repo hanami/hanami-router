@@ -1387,10 +1387,10 @@ module Hanami
 
       # For performance: most requests have no earlier params, no query string and no body (a
       # request without a content type has no body), so there is nothing to parse. Return a copy of
-      # the path params, which already have symbol keys. They are flat Strings (or nil), so a
-      # shallow copy is enough to keep the two hashes apart.
+      # all the path params, the same as the full path below would give. They already have symbol
+      # keys and are flat Strings (or nil), so a shallow copy is enough to keep the two hashes apart.
       if earlier.nil? && no_query && env[CONTENT_TYPE].nil?
-        env[PARAMS] = path_params ? path_params.dup : {}
+        env[PARAMS] = params.empty? ? {} : params.dup
         return env
       end
 
