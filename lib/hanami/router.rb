@@ -111,6 +111,7 @@ module Hanami
       @variable = {}
       @globs_and_mounts = []
       @routes = []
+      @http_method_lists = {}
       @scope = @root_scope = Scope.new(method(:dispatch))
       # The match for a request that no route matches, and no scope's path covers: it runs only the
       # root middleware (see #unrouted).
@@ -1221,7 +1222,7 @@ module Hanami
 
       path = prefixed_path(path)
       endpoint = resolve_endpoint(path, to, blk)
-      http_methods = (also_head ? [http_method, ::Rack::HEAD] : [http_method]).freeze
+      http_methods = http_methods_for(http_method, also_head)
 
       add_route_to_tables(http_methods, path, endpoint, constraints)
 
@@ -1231,6 +1232,18 @@ module Hanami
       http_methods.each do |m|
         @routes << Route.new(http_method: m, path:, to: to || endpoint, as:, constraints:, blk:)
       end
+    end
+
+    # Returns the frozen list of HTTP methods for a route, such as `["GET", "HEAD"]` for a GET route.
+    # The route keeps this list, to tell which methods it accepts.
+    #
+    # For performance, routes with the same methods get the same list. An app has thousands of
+    # routes at most, but only a few different lists, so this saves keeping an array for each route.
+    #
+    # @api private
+    def http_methods_for(http_method, also_head)
+      http_methods = also_head ? [http_method, ::Rack::HEAD] : [http_method]
+      @http_method_lists[http_methods] ||= http_methods.freeze
     end
 
     # Adds a route to the routing tables (fixed, variable, or globbed), for each of the given
