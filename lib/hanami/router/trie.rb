@@ -21,15 +21,16 @@ module Hanami
 
       # @api private
       # @since 2.0.0
-      def add(route, to, constraints)
+      def add(route, leaf)
         segments = Trie.segments(route)
         node = @root
 
-        segments.each do |segment|
-          node = node.put(segment)
+        # Start at 1 to skip the empty string from before the leading slash (see .segments).
+        1.upto(segments.size - 1) do |i|
+          node = node.put(segments[i])
         end
 
-        node.leaf!(route, to, constraints)
+        node.leaf!(leaf)
       end
 
       # Returns the match for the path, or nil.
@@ -42,7 +43,13 @@ module Hanami
       def find(path, segments = Trie.segments(path))
         node = @root
 
-        return unless segments.all? { |segment| node = node.get(segment) }
+        # Start at 1 to skip the empty string from before the leading slash (see .segments).
+        i = 1
+        size = segments.size
+        while i < size
+          node = node.get(segments[i]) or return
+          i += 1
+        end
 
         node.match(path)
       end
@@ -52,12 +59,19 @@ module Hanami
       SEGMENT_SEPARATOR = "/"
       private_constant :SEGMENT_SEPARATOR
 
-      # Returns the segments of the path that {#find} walks.
+      # Returns the path split on slashes.
+      #
+      # The paths given here start with a slash. The router adds one to every route's path, even a
+      # route defined without one (see Router#prefixed_path), and Rack requires a request path to
+      # start with one. So the first element is the empty string from before that slash, which
+      # {#add} and {#find} skip.
+      #
+      # For performance, this returns the split as it is, since removing the first element would
+      # allocate a second array for every request.
       #
       # @api private
       def self.segments(path)
-        _, *segments = path.split(SEGMENT_SEPARATOR)
-        segments
+        path.split(SEGMENT_SEPARATOR)
       end
     end
   end

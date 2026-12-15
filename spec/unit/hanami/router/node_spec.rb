@@ -50,7 +50,7 @@ RSpec.describe Hanami::Router::Node do
           to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {}
           path = "/bar"
-          subject.put(segment).leaf!(route, to, constraints)
+          subject.put(segment).leaf!(Hanami::Router::Leaf.new(route, to, constraints))
 
           expect(subject.get(segment).match(path)).to be_nil
         end
@@ -62,7 +62,7 @@ RSpec.describe Hanami::Router::Node do
           route = "/foo"
           to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {}
-          subject.put(segment).leaf!(route, to, constraints)
+          subject.put(segment).leaf!(Hanami::Router::Leaf.new(route, to, constraints))
 
           expect(subject.get(segment).match(route)).to eq(to.with_params({}))
         end
@@ -77,7 +77,7 @@ RSpec.describe Hanami::Router::Node do
           to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {foo: :digit}
           path = "/bar"
-          subject.put(segment).leaf!(route, to, constraints)
+          subject.put(segment).leaf!(Hanami::Router::Leaf.new(route, to, constraints))
 
           expect(subject.get(segment).match(path)).to be_nil
         end
@@ -90,7 +90,7 @@ RSpec.describe Hanami::Router::Node do
           to = Hanami::Router::Match.new(double("endpoint"), nil, nil)
           constraints = {foo: :digit}
           path = "/123"
-          subject.put(segment).leaf!(route, to, constraints)
+          subject.put(segment).leaf!(Hanami::Router::Leaf.new(route, to, constraints))
 
           expect(subject.get(segment).match(path)).to eq(to.with_params({foo: "123"}))
         end

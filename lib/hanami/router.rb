@@ -111,6 +111,7 @@ module Hanami
       @variable = {}
       @globs_and_mounts = []
       @routes = []
+      @http_method_lists = {}
       @scope = @root_scope = Scope.new(method(:dispatch))
       # The match for a request that no route matches, and no scope's path covers: it runs only the
       # root middleware (see #unrouted).
@@ -1221,7 +1222,7 @@ module Hanami
 
       path = prefixed_path(path)
       endpoint = resolve_endpoint(path, to, blk)
-      http_methods = (also_head ? [http_method, ::Rack::HEAD] : [http_method]).freeze
+      http_methods = http_methods_for(http_method, also_head)
 
       add_route_to_tables(http_methods, path, endpoint, constraints)
 
@@ -1229,8 +1230,20 @@ module Hanami
       add_named_route(path, as) if as
 
       http_methods.each do |m|
-        @routes << Route.new(http_method: m, path:, to: to || endpoint, as:, constraints:, blk:)
+        @routes << Route.new(http_method: m, path:, to: to || endpoint, as:, constraints:)
       end
+    end
+
+    # Returns the frozen list of HTTP methods for a route, such as `["GET", "HEAD"]` for a GET route.
+    # The route keeps this list, to tell which methods it accepts.
+    #
+    # For performance, routes with the same methods get the same list. An app has thousands of
+    # routes at most, but only a few different lists, so this saves keeping an array for each route.
+    #
+    # @api private
+    def http_methods_for(http_method, also_head)
+      http_methods = also_head ? [http_method, ::Rack::HEAD] : [http_method]
+      @http_method_lists[http_methods] ||= http_methods.freeze
     end
 
     # Adds a route to the routing tables (fixed, variable, or globbed), for each of the given
@@ -1243,7 +1256,10 @@ module Hanami
       elsif variable?(path)
         # The match for the route, without params. Each request gets a copy with its own params.
         route = Match.new(endpoint, nil, @scope, http_methods).freeze
-        http_methods.each { |m| add_variable_route(m, path, route, constraints) }
+        # For performance, the tries for each of the route's methods share one leaf, so the route's
+        # pattern is compiled and kept in memory only once.
+        leaf = Leaf.new(path, route, constraints)
+        http_methods.each { |m| add_variable_route(m, path, leaf) }
       else
         # Each request that matches a fixed route gets this same match. This is for performance:
         # matching a fixed route, the commonest kind, allocates nothing.
@@ -1271,9 +1287,9 @@ module Hanami
 
     # @since 2.0.0
     # @api private
-    def add_variable_route(http_method, path, route, constraints)
+    def add_variable_route(http_method, path, leaf)
       @variable[http_method] ||= Trie.new
-      @variable[http_method].add(path, route, constraints)
+      @variable[http_method].add(path, leaf)
     end
 
     # @since 2.0.0
