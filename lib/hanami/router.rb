@@ -1230,7 +1230,7 @@ module Hanami
       add_named_route(path, as) if as
 
       http_methods.each do |m|
-        @routes << Route.new(http_method: m, path:, to: to || endpoint, as:, constraints:, blk:)
+        @routes << Route.new(http_method: m, path:, to: to || endpoint, as:, constraints:)
       end
     end
 
