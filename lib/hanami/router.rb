@@ -1256,7 +1256,10 @@ module Hanami
       elsif variable?(path)
         # The match for the route, without params. Each request gets a copy with its own params.
         route = Match.new(endpoint, nil, @scope, http_methods).freeze
-        http_methods.each { |m| add_variable_route(m, path, route, constraints) }
+        # For performance, the tries for each of the route's methods share one leaf, so the route's
+        # pattern is compiled and kept in memory only once.
+        leaf = Leaf.new(path, route, constraints)
+        http_methods.each { |m| add_variable_route(m, path, leaf) }
       else
         # Each request that matches a fixed route gets this same match. This is for performance:
         # matching a fixed route, the commonest kind, allocates nothing.
@@ -1284,9 +1287,9 @@ module Hanami
 
     # @since 2.0.0
     # @api private
-    def add_variable_route(http_method, path, route, constraints)
+    def add_variable_route(http_method, path, leaf)
       @variable[http_method] ||= Trie.new
-      @variable[http_method].add(path, route, constraints)
+      @variable[http_method].add(path, leaf)
     end
 
     # @since 2.0.0

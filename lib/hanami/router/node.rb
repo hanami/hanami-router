@@ -40,9 +40,9 @@ module Hanami
 
       # @api private
       # @since 2.0.0
-      def leaf!(route, to, constraints)
+      def leaf!(leaf)
         @leaves ||= []
-        @leaves << Leaf.new(route, to, constraints)
+        @leaves << leaf
       end
 
       # Returns the {Match} for the first leaf matching the given path, with the captured params, or

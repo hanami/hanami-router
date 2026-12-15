@@ -11,9 +11,9 @@ RSpec.describe Hanami::Router::Trie do
 
   describe "#find" do
     before do
-      subject.add("/:foo", foo, foo_constraints)
-      subject.add("/:foo/bar", bar, foo_constraints)
-      subject.add("/:baz", baz, empty_constraints)
+      subject.add("/:foo", Hanami::Router::Leaf.new("/:foo", foo, foo_constraints))
+      subject.add("/:foo/bar", Hanami::Router::Leaf.new("/:foo/bar", bar, foo_constraints))
+      subject.add("/:baz", Hanami::Router::Leaf.new("/:baz", baz, empty_constraints))
     end
     # Each route's match, without params.
     let(:foo) { Hanami::Router::Match.new(double("foo"), nil, nil) }

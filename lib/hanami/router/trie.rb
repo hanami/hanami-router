@@ -21,7 +21,7 @@ module Hanami
 
       # @api private
       # @since 2.0.0
-      def add(route, to, constraints)
+      def add(route, leaf)
         segments = Trie.segments(route)
         node = @root
 
@@ -30,7 +30,7 @@ module Hanami
           node = node.put(segments[i])
         end
 
-        node.leaf!(route, to, constraints)
+        node.leaf!(leaf)
       end
 
       # Returns the match for the path, or nil.
