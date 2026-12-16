@@ -12,6 +12,7 @@ RSpec.describe Hanami::Router do
         get "/rack_app",      to: RackMiddlewareInstanceMethod.new,                                     as: :rack_app
         get "/proc",          to: ->(*) { [200, {}, ["OK"]] },                                          as: :proc
         get "/resources/:id", to: ->(*) { [200, {}, ["PARAMS"]] },                                      as: :params
+        put "/resources/:id", to: ->(*) { [200, {}, ["UPDATE"]] },                                      as: :update
         get "/missing",       to: "missing#index",                                                      as: :missing
         redirect "/home",     to: "/", code: 301
       end
@@ -183,6 +184,19 @@ RSpec.describe Hanami::Router do
         expect(route.params).to eq(id: "1")
       end
 
+      it "recognizes with Rack env options" do
+        route = router.recognize("/resources/1", method: :put)
+
+        _, _, body = *route.call({})
+
+        expect(body).to eq(["UPDATE"])
+
+        expect(route.routable?).to be(true)
+        expect(route.verb).to eq("PUT")
+        expect(route.path).to eq("/resources/1")
+        expect(route.params).to eq(id: "1")
+      end
+
       it "recognizes action from rack middleware class" do
         route = router.recognize("/rack_class")
 
@@ -305,6 +319,19 @@ RSpec.describe Hanami::Router do
         expect(route.endpoint.inspect).to include("spec/unit/hanami/router/recognize_spec.rb:14 (lambda)")
         expect(route.redirection_path).to be(nil)
         expect(route.verb).to eq("GET")
+        expect(route.path).to eq("/resources/1")
+        expect(route.params).to eq(id: "1")
+      end
+
+      it "recognizes with params and Rack env options" do
+        route = router.recognize(:update, {id: 1}, method: :put)
+
+        _, _, body = *route.call({})
+
+        expect(body).to eq(["UPDATE"])
+
+        expect(route.routable?).to be(true)
+        expect(route.verb).to eq("PUT")
         expect(route.path).to eq("/resources/1")
         expect(route.params).to eq(id: "1")
       end

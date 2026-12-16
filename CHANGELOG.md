@@ -89,6 +89,7 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
 - Don't let an optional path segment that doesn't match erase a query string or form param of the same name in `env["router.params"]` and block endpoint `params`. For example, with the route `/books/:id(.:format)`, `/books/1?format=pdf` now gives `format: "pdf"`, not `format: nil`. (@timriley in #320)
 - Include a form body in `env["router.params"]` when its content type has a space or comma after the media type, such as `application/x-www-form-urlencoded ; charset=utf-8`. The router now reads the media type the same way as Rack, `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
 - In a mounted router, don't let a query string or body param replace a path param from the mount in `env["router.params"]`. For example, with a router mounted at `/stations/:station_id`, `/stations/5/books/1?station_id=9` now gives `station_id: "5"`, not `station_id: "9"`. This is the same as in `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
+- Apply Rack env options given as the second argument to `Router#recognize` for a path, such as `recognize("/images", method: :post)`. Before, the router ignored these options, and recognized the route as a GET. (@cllns in #301)
 
 ### Security
 
