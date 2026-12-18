@@ -2,8 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Break Versioning](https://www.taoensso.com/break-versioning).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Break Versioning](https://www.taoensso.com/break-versioning).
 
 ## [Unreleased]
 
@@ -34,15 +33,6 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
   end
   ```
 - Populate `env["router.path_params"]`, holding only the params from the request path, with symbol keys. Unlike `env["router.params"]`, it never holds params from the query string or body. This allows you to distinguish a path param (which should take precedence) from a query or body param of the same name. Also add `RecognizedRoute#path_params`. (@timriley in #318)
-- Add `path_params`, `query_params` and `body_params` to block endpoints, to read each source of params on its own. The query string and body are parsed only when first asked for. (@timriley in #318)
-
-  ```ruby
-  patch "/books/:id" do
-    path_params  # => {id: "1"}
-    query_params # => {page: "2"}
-    body_params  # => {title: "Dune"}
-  end
-  ```
 - Add `Hanami::Router::Params`, to give any endpoint the same params as block endpoints: `#path`, `#query`, `#body`, and all of them merged with `#to_h` and `#[]`. The query string and body are parsed only when first asked for. If they cannot be parsed, it raises `Hanami::Router::ParamsParsingError`. (@timriley in #318)
 
   ```ruby
@@ -55,15 +45,48 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
     # ...
   }
   ```
+- Add `path_params`, `query_params` and `body_params` to block endpoints, to read each source of params on its own. The query string and body are parsed only when first asked for. Also add `request_params`, which returns the request's `Hanami::Router::Params` (see below). (@timriley in #318)
+
+  ```ruby
+  patch "/books/:id" do
+    path_params    # => {id: "1"}
+    query_params   # => {page: "2"}
+    body_params    # => {title: "Dune"}
+    request_params # => #<Hanami::Router::Params>
+  end
+  ```
+- Add `Hanami::Router#routes`, returning a frozen array of the router's routes, in the order they were defined. The router now records its routes at all times, so they are available at runtime (for example, to list them on a "not found" error page). (@afomera and @timriley in #306)
+- Make `Hanami::Router::Formatter::HumanFriendly` and `Hanami::Router::Formatter::CSV` public API. A formatter is any object that responds to `#call(routes, **options)` and returns a String. Use one to render routes: `Hanami::Router::Formatter::HumanFriendly.new.call(router.routes)`. (@timriley in #306)
+- Add `query`, to define routes for the HTTP QUERY method: `query "/search", to: "search.index"`. The router defines this method only when Rack defines `Rack::QUERY`. No released version of Rack defines it yet, so for now `query` is available only with an unreleased Rack. (@katafrakt in #307)
 
 ### Changed
 
-- In block endpoints, `params` now gives body params priority over query string params of the same name. Path params still have priority over both. (@timriley in #318)
+- **Breaking:** Middleware from `use` inside a `scope` now belongs to the routes defined in that scope's blocks, not to every request path that starts with the scope's path. The router chooses the route first, and then runs the middleware of the scopes the route was defined in. (@timriley in #316; @timriley, @thegraystack in GHSA-3rqp-v47r-m76g)
 
-  This is the same order as in Hanami actions and Rack (`Rack::Request#params`). The old order (query string over body) came only from the order the router merged them in. The body is also the more deliberate input: it holds what the client chose to submit, while anyone can add params to a URL's query string, such as in a link or a form's `action`.
+  This changes which middleware runs for some requests in Hanami apps upgrading from 3.0:
+
+  - A route defined outside a scope's blocks no longer runs that scope's middleware, even when its path starts with the scope's path.
+
+    ```ruby
+    scope "admin" do
+      use AdminAuthentication
+      get "/dashboard", to: "admin.dashboard" # runs AdminAuthentication
+    end
+
+    get "/admin/login", to: "sessions.new"   # outside the scope: doesn't run AdminAuthentication
+    ```
+  - A mount or globbed route runs only the middleware of its own scopes. It doesn't run the middleware of a deeper scope, even when the request path goes on into that scope's path.
+  - When scope middleware changes the request's path, the router does not route the request again: the request still goes to the route the router already chose. If scope middleware changes the request method, the router responds with 405. Put middleware that should affect routing outside any `scope`, or in front of the app, such as in `config.ru`.
+
+  Because the middleware comes from the route itself, it can no longer differ from the route the router chooses. This is a new design for the problems fixed in 3.0.2 for GHSA-3rqp-v47r-m76g (percent-encoded paths, mount prefixes and competing scopes).
+
+  Check that your authentication and other scope middleware still covers the routes it needs to. To keep the old coverage, define those routes inside the scope, or `use` the middleware in each scope that needs it.
 - In `env["router.params"]`, give body params priority over query string params of the same name. This is consistent with block endpoints, `Hanami::Router::Params`, and params in Hanami actions. This covers form bodies and bodies parsed by a body parser, such as JSON. Path params still have priority over both, and params that earlier middleware put in `env["router.params"]` have the lowest priority. (@timriley in #322)
 
   For example, a `PATCH /books/1?title=Old` request with the form body `title=New` now gives `{title: "New", id: "1"}`, not `{title: "Old", id: "1"}`.
+- In block endpoints, `params` now gives body params priority over query string params of the same name. Path params still have priority over both. (@timriley in #318)
+
+  This is the same order as in Hanami actions and Rack (`Rack::Request#params`). The old order (query string over body) came only from the order the router merged them in. The body is also the more deliberate input: it holds what the client chose to submit, while anyone can add params to a URL's query string, such as in a link or a form's `action`.
 - `Hanami::Middleware::BodyParser` no longer sets `env["router.params"]`. It only parses the body into `env["router.parsed_body"]`, and the router merges it into `env["router.params"]` with the other params, in their order. (@timriley in #322)
 
   Before, the body parser replaced any `router.params` already there with the parsed body. So params from earlier middleware were lost, and a router mounted at a path with params (such as `/stations/:station_id`) that used a body parser lost the mount's path params.
@@ -71,13 +94,20 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
   Use the body parser in front of the router, or as router middleware with `use`, as before. If you use it with no router after it (such as in front of a mounted Rack app), `router.params` no longer has the body params: read them with `Hanami::Router::Params.new(env).body`, or from `env["router.parsed_body"]`.
 - In block endpoints, `params` now includes the fields and files from a multipart form body, so file uploads work out of the box, without a body parser. (@timriley in #318)
 - In block endpoints, return 400 Bad Request when the query string or request body can't be parsed for `params`. (@timriley in #318)
+- Raise `FrozenError` when adding a route to, or mounting an app on, a frozen router. Previously, the route was added to the routing tables and served requests, even though the router was frozen. (@timriley in #306)
+- Raise `FrozenError` when adding middleware with `use` to a frozen router, or to a scope after the router has built that scope's middleware. The router builds each middleware once, when it is frozen or serves its first request. Add all middleware while defining your routes. (@timriley in #316)
+- Generate most paths without Mustermann, making `#path` and `#url` around 10 times faster, and routers with many named routes quicker to build. (@parndt in #311)
 - Skip parsing params for requests with no query string or form body. This makes routing these requests up to a third faster. (@timriley in #316)
+- Make requests that match no route (404 and 405 responses) about 1.3 times faster, and make turning query strings and form fields into params cheaper. (@parndt in #317)
+- Make requests with a JSON body about 10% faster. (@timriley in #322)
+- Keep fewer objects in memory for each route, and allocate fewer objects for each request. (@timriley in #323)
 
 ### Deprecated
 
 ### Removed
 
-- Remove the separate layer in front of the router that ran the middleware from `use` in Hanami routes (`Hanami::Middleware::App`). The router now runs this middleware itself. Upgrade hanami to v3.1 along with hanami-router. (@timriley in #316)
+- **Breaking:** Remove `Hanami::Middleware::App`, the separate layer in front of the router that ran the middleware from `use` in Hanami routes. The router now runs this middleware itself (see `Hanami::Router#use` above). Hanami 3.0 needs `Hanami::Middleware::App`, so it does not work with hanami-router 3.1. Upgrade hanami to v3.1 at the same time as hanami-router. (@timriley in #316)
+- **Breaking:** Remove `Hanami::Router::Inspector`, the `inspector:` argument to `Hanami::Router.new`, and `Hanami::Router#inspector`. Use `#routes` with a formatter instead: `Hanami::Router::Formatter::HumanFriendly.new.call(router.routes)`. If you use hanami and hanami-cli, upgrade those to v3.1, which use the formatters directly. (@timriley in #306)
 
 ### Fixed
 
@@ -86,49 +116,63 @@ and this project adheres to [Break Versioning](https://www.taoensso.com/break-ve
   Block endpoints respond with 400 Bad Request when they read `params`, `query_params` or `body_params`. Other endpoints can use `Hanami::Router::Params`, which raises `Hanami::Router::ParamsParsingError` for params it can't parse.
 
   When using the router in a full Hanami app, Hanami actions already respond with 400 Bad Request, or run your `config.handle_exception` handler for `Hanami::Action::ParamsParsingError`.
+- In a mounted router, don't let a query string or body param replace a path param from the mount in `env["router.params"]`. For example, with a router mounted at `/stations/:station_id`, `/stations/5/books/1?station_id=9` now gives `station_id: "5"`, not `station_id: "9"`. This is the same as in `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
 - Don't let an optional path segment that doesn't match erase a query string or form param of the same name in `env["router.params"]` and block endpoint `params`. For example, with the route `/books/:id(.:format)`, `/books/1?format=pdf` now gives `format: "pdf"`, not `format: nil`. (@timriley in #320)
 - Include a form body in `env["router.params"]` when its content type has a space or comma after the media type, such as `application/x-www-form-urlencoded ; charset=utf-8`. The router now reads the media type the same way as Rack, `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
-- In a mounted router, don't let a query string or body param replace a path param from the mount in `env["router.params"]`. For example, with a router mounted at `/stations/:station_id`, `/stations/5/books/1?station_id=9` now gives `station_id: "5"`, not `station_id: "9"`. This is the same as in `Hanami::Router::Params` and Hanami actions. (@timriley in #322)
+- Allow route names to give only a prefix, with an `as:` of `[prefix, nil]`. Previously, this gave a name with a trailing underscore. For example, `scope "admin" do get "/", to: dashboard, as: [:dashboard, nil] end` now gives `dashboard_admin`, rather than `dashboard_admin_`. (@timriley in #314)
 - Apply Rack env options given as the second argument to `Router#recognize` for a path, such as `recognize("/images", method: :post)`. Before, the router ignored these options, and recognized the route as a GET. (@cllns in #301)
 
 ### Security
 
-These fixes were also released in 3.0.2 and 2.3.3. In 3.1, they come from the router running scope middleware as part of its routes (see `Hanami::Router#use` above).
-
-- Apply scope middleware to percent-encoded request paths. Previously, a path like `/%61dmin/...` reached mounted apps and globbed routes inside `scope "admin"` without running that scope's middleware, such as authentication. (@timriley, @thegraystack in GHSA-3rqp-v47r-m76g)
-- Match mount prefixes on whole path segments only. Previously, a mount at `/admin` also matched `/adminfoo` and `/admin%2Ffoo`, which skipped middleware for the `/admin` path. Requests like `/admin.json` no longer reach an app mounted at `/admin`. (@timriley in GHSA-3rqp-v47r-m76g)
-- Run the middleware of the scope a request's route belongs to, when scopes on separate branches both match the request. (@timriley in GHSA-3rqp-v47r-m76g)
-
-  Previously, the middleware was chosen from the request path alone, while the router chose the route separately, and the two could disagree. For example, with `use` in both `scope "api"` and `scope ":locale"`, `/api/admin` ran the `api` middleware, but the router sent it to the `:locale` scope's `/admin` route, which then ran without the `:locale` middleware.
-
-  Now a route always runs the middleware of the scopes it's defined in. So some requests run different middleware than before: in the example above, `/api/admin` now runs the `:locale` middleware, not the `api` middleware. To keep the old coverage, `use` the middleware in both scopes, or in a shared parent scope.
-
-[Unreleased]: http://github.com/hanami/hanami-router/compare/v3.1.0.rc1...HEAD
+[Unreleased]: https://github.com/hanami/hanami-router/compare/v3.0.0...main
 
 ## [3.1.0.rc1] - 2026-11-27
 
-### Added
+Pre-release. All changes are included in the 3.1.0 notes above. See the [3.1.0.rc1 CHANGELOG](https://github.com/hanami/hanami-router/blob/v3.1.0.rc1/CHANGELOG.md) for the notes as released.
 
-- Add `Hanami::Router#routes`, returning a frozen array of the router's routes, in the order they were defined. The router now records its routes at all times, so they are available at runtime (for example, to list them on a "not found" error page). (@afomera and @timriley in #306)
-- Make `Hanami::Router::Formatter::HumanFriendly` and `Hanami::Router::Formatter::CSV` public API. A formatter is any object that responds to `#call(routes, **options)` and returns a String. Use one to render routes: `Hanami::Router::Formatter::HumanFriendly.new.call(router.routes)`. (@timriley in #306)
-- Support for HTTP QUERY method. (@katafrakt in #307)
+[3.1.0.rc1]: https://github.com/hanami/hanami-router/compare/v3.0.0...v3.1.0.rc1
 
-### Changed
-
-- Generate most paths without Mustermann, making `#path` and `#url` around 10 times faster, and routers with many named routes quicker to build. (@parndt in #311)
-- Raise `FrozenError` when adding a route to, or mounting an app on, a frozen router. Previously, the route was added to the routing tables and served requests, even though the router was frozen. (@timriley in #306)
-
-### Removed
-
-- **BREAKING:** Remove `Hanami::Router::Inspector`, the `inspector:` argument to `Hanami::Router.new`, and `Hanami::Router#inspector`. Use `#routes` with a formatter instead: `Hanami::Router::Formatter::HumanFriendly.new.call(router.routes)`. If you use hanami and hanami-cli, upgrade those to v3.1, which use the formatters directly. (@timriley in #306)
+## [3.0.2] - 2026-12-09
 
 ### Fixed
 
-- Allow route names to give only a prefix, with an `as:` of `[prefix, nil]`. Previously, this gave a name with a trailing underscore. For example, `scope "admin" do get "/", to: dashboard, as: [:dashboard, nil] end` now gives `dashboard_admin`, rather than `dashboard_admin_`. (@timriley in #314)
-- Record the full prefixed path for apps mounted within a scope or under a router prefix. Previously, `mount app, at: "/api"` within `scope "v1"` was listed with the path `/api` instead of `/v1/api`. (@timriley in #306)
-- `Trie#find` keeps every path it looks up. (@aaronmallen in #312)
+- Fix a memory leak where the router kept every request path it received in memory. (@aaronmallen in #312)
 
-[3.1.0.rc1]: http://github.com/hanami/hanami-router/compare/v3.0.1...v3.1.0.rc1
+### Security
+
+- Apply path-scoped middleware to percent-encoded request paths. Previously, a path like `/%61dmin/...` reached mounted apps and globbed routes inside `scope "admin"` without running that scope's middleware, such as authentication. (@timriley, @thegraystack in GHSA-3rqp-v47r-m76g)
+- Match mount prefixes on whole path segments only. Previously, a mount at `/admin` also matched `/adminfoo` and `/admin%2Ffoo`, which skipped middleware for the `/admin` path. Requests like `/admin.json` no longer reach an app mounted at `/admin`. (@timriley in GHSA-3rqp-v47r-m76g)
+- Run the middleware of the scope a request's route belongs to, when scopes on separate branches both match the request. (@timriley in GHSA-3rqp-v47r-m76g)
+
+  Previously, path-scoped middleware was chosen from the request path alone, preferring fixed path segments over variable ones, while the router chose the route separately. The two could disagree. For example, with `use` in both `scope "api"` and `scope ":locale"`, `/api/admin` matches both (with `locale = "api"`). The path chose the `api` middleware, but the router sent the request to the `:locale` scope's `/admin` route, which then ran without the `:locale` middleware.
+
+  This also affected mounts and globbed routes in sibling scopes, sibling variable scopes such as `/books/:id` and `/books/:book_id`, optional scopes such as `scope "(:locale)"`, and requests where a fixed scope's path was a dead end.
+
+  Now, when a request matches scopes on separate branches, the router finds the route first, and the request runs the middleware of the scope the route was defined in. Below the end of the route's own path (for mounts and globbed routes), the rest of the request path chooses any deeper scope, as before. Requests that match only nested scopes, such as `/admin` and `/admin/reports`, work exactly as before, as do apps with no scopes on separate branches.
+
+  If the root (`"/"`) middleware stack includes `Rack::MethodOverride` (as Hanami's does), it is applied before the scope is chosen, so a method override form reaches its route and runs that route's scope's middleware. `Rack::MethodOverride` in any other stack runs only after the scope is chosen. For these requests, middleware placed before `Rack::MethodOverride` in the root stack sees the overridden method. Errors raised while reading the form body, such as Rack's multipart limit errors, don't pass through that middleware (for example, error rendering).
+
+  Middleware that changes the request's path or method after the scope is chosen is trusted, as before: the router routes the changed request, even to a route in a scope whose middleware did not run. Rewrites meant to affect routing belong outside the app, for example in `config.ru`.
+
+  One case now runs different middleware than before. When a fixed scope and a variable scope both match a request, and the router calls a route from the variable scope, that route now runs its own scope's middleware, not the fixed scope's. For example:
+
+  ```ruby
+  scope "stations" do
+    scope ":id" do
+      use StationMiddleware
+      get "/edit", to: "stations.edit"
+    end
+
+    scope "new" do
+      use NewStationGuard
+      get "/", to: "stations.new"
+    end
+  end
+  ```
+
+  `GET /stations/new/edit` is routed to `stations.edit` (with `id = "new"`), so it now runs `StationMiddleware`, not `NewStationGuard`. Before, it ran `NewStationGuard` only because the path starts with `/stations/new`. The same applies to `scope ":locale"` next to `scope "admin"`: `GET /admin/about`, routed to the `/:locale/about` route, now runs the `:locale` middleware, not the `admin` middleware. It also applies to two variable scopes, such as `scope ":locale"` and `scope ":org"`, where the path alone chose whichever came first. To keep the old coverage, `use` the middleware in both scopes, or in a shared parent scope.
+
+[3.0.2]: https://github.com/hanami/hanami-router/compare/v3.0.1...v3.0.2
 
 ## [3.0.1] - 2026-11-24
 
@@ -137,7 +181,7 @@ These fixes were also released in 3.0.2 and 2.3.3. In 3.1, they come from the ro
 - Apply a scope's middleware to all of its paths when it contains a nested scope or slice with its own middleware. Previously, paths in the outer scope that weren't in the nested scope skipped the outer scope's middleware, such as authentication. (@parndt in GHSA-73j7-6jvw-2v7g)
 - Stop concurrent requests to the same route from receiving each other's path params. Matching a route stored the captured params on the route itself, so a thread switch between matching and reading them could give one request another's params. (@parndt in GHSA-wgjv-fq27-94m7)
 
-[3.0.1]: http://github.com/hanami/hanami-router/compare/v3.0.0...v3.0.1
+[3.0.1]: https://github.com/hanami/hanami-router/compare/v3.0.0...v3.0.1
 
 ## [3.0.0] - 2026-06-30
 
@@ -156,7 +200,7 @@ These fixes were also released in 3.0.2 and 2.3.3. In 3.1, they come from the ro
 - Only parse the request body into params when the content type is `application/x-www-form-urlencoded`. Previously, with no body parser middleware in use, posting a multipart upload (or other non-form body) could raise `Rack::QueryParser::InvalidParameterError`. (@cllns and @timriley in #305)
 - Allow URL generation (via `#path`) to work with array variables. (@inouire in #304)
 
-[3.0.0]: http://github.com/hanami/hanami-router/compare/v2.3.1...v3.0.0
+[3.0.0]: https://github.com/hanami/hanami-router/compare/v2.3.1...v3.0.0
 
 ## [3.0.0.rc1] - 2026-06-16
 
@@ -174,7 +218,58 @@ These fixes were also released in 3.0.2 and 2.3.3. In 3.1, they come from the ro
 
 - Allow URL generation (via `#path`) to work with array variables. (@inouire in #304)
 
-[3.0.0.rc1]: http://github.com/hanami/hanami-router/compare/v2.3.1...v3.0.0.rc1
+[3.0.0.rc1]: https://github.com/hanami/hanami-router/compare/v2.3.1...v3.0.0.rc1
+
+## [2.3.3] - 2026-12-09
+
+### Security
+
+- Apply path-scoped middleware to percent-encoded request paths. Previously, a path like `/%61dmin/...` reached mounted apps and globbed routes inside `scope "admin"` without running that scope's middleware, such as authentication. (@timriley, @thegraystack in GHSA-3rqp-v47r-m76g)
+- Match mount prefixes on whole path segments only. Previously, a mount at `/admin` also matched `/adminfoo` and `/admin%2Ffoo`, which skipped middleware for the `/admin` path. Requests like `/admin.json` no longer reach an app mounted at `/admin`. (@timriley in GHSA-3rqp-v47r-m76g)
+- Run the middleware of the scope a request's route belongs to, when scopes on separate branches both match the request. (@timriley in GHSA-3rqp-v47r-m76g)
+
+  Previously, path-scoped middleware was chosen from the request path alone, preferring fixed path segments over variable ones, while the router chose the route separately. The two could disagree. For example, with `use` in both `scope "api"` and `scope ":locale"`, `/api/admin` matches both (with `locale = "api"`). The path chose the `api` middleware, but the router sent the request to the `:locale` scope's `/admin` route, which then ran without the `:locale` middleware.
+
+  This also affected mounts and globbed routes in sibling scopes, sibling variable scopes such as `/books/:id` and `/books/:book_id`, optional scopes such as `scope "(:locale)"`, and requests where a fixed scope's path was a dead end.
+
+  Now, when a request matches scopes on separate branches, the router finds the route first, and the request runs the middleware of the scope the route was defined in. Below the end of the route's own path (for mounts and globbed routes), the rest of the request path chooses any deeper scope, as before. Requests that match only nested scopes, such as `/admin` and `/admin/reports`, work exactly as before, as do apps with no scopes on separate branches.
+
+  If the root (`"/"`) middleware stack includes `Rack::MethodOverride` (as Hanami's does), it is applied before the scope is chosen, so a method override form reaches its route and runs that route's scope's middleware. `Rack::MethodOverride` in any other stack runs only after the scope is chosen. For these requests, middleware placed before `Rack::MethodOverride` in the root stack sees the overridden method. Errors raised while reading the form body, such as Rack's multipart limit errors, don't pass through that middleware (for example, error rendering).
+
+  Middleware that changes the request's path or method after the scope is chosen is trusted, as before: the router routes the changed request, even to a route in a scope whose middleware did not run. Rewrites meant to affect routing belong outside the app, for example in `config.ru`.
+
+  One case now runs different middleware than before. When a fixed scope and a variable scope both match a request, and the router calls a route from the variable scope, that route now runs its own scope's middleware, not the fixed scope's. For example:
+
+  ```ruby
+  scope "stations" do
+    scope ":id" do
+      use StationMiddleware
+      get "/edit", to: "stations.edit"
+    end
+
+    scope "new" do
+      use NewStationGuard
+      get "/", to: "stations.new"
+    end
+  end
+  ```
+
+  `GET /stations/new/edit` is routed to `stations.edit` (with `id = "new"`), so it now runs `StationMiddleware`, not `NewStationGuard`. Before, it ran `NewStationGuard` only because the path starts with `/stations/new`. The same applies to `scope ":locale"` next to `scope "admin"`: `GET /admin/about`, routed to the `/:locale/about` route, now runs the `:locale` middleware, not the `admin` middleware. It also applies to two variable scopes, such as `scope ":locale"` and `scope ":org"`, where the path alone chose whichever came first. To keep the old coverage, `use` the middleware in both scopes, or in a shared parent scope.
+
+[2.3.3]: https://github.com/hanami/hanami-router/compare/v2.3.2...v2.3.3
+
+## [2.3.2] - 2026-12-02
+
+### Fixed
+
+- Fix a memory leak where the router kept every request path it received in memory. (@aaronmallen in #312)
+
+### Security
+
+- Apply a scope's middleware to all of its paths when it contains a nested scope or slice with its own middleware. Previously, paths in the outer scope that weren't in the nested scope skipped the outer scope's middleware, such as authentication. (@parndt in GHSA-73j7-6jvw-2v7g)
+- Stop concurrent requests to the same route from receiving each other's path params. Matching a route stored the captured params on the route itself, so a thread switch between matching and reading them could give one request another's params. (@parndt in GHSA-wgjv-fq27-94m7)
+
+[2.3.2]: https://github.com/hanami/hanami-router/compare/v2.3.1...v2.3.2
 
 ## [2.3.1] - 2025-12-17
 
@@ -199,7 +294,7 @@ These fixes were also released in 3.0.2 and 2.3.3. In 3.1, they come from the ro
     
     To ensure a mounted router instance can still route to its root, treat `""` the same as `"/"` for the purposes of matching routes.
 
-[2.3.1]: http://github.com/hanami/hanami-router/compare/v2.3.0...v2.3.1
+[2.3.1]: https://github.com/hanami/hanami-router/compare/v2.3.0...v2.3.1
 
 ## v2.3.0 - 2025-11-12
 
