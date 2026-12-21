@@ -8,6 +8,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
+### Changed
+
+### Deprecated
+
+### Removed
+
+### Fixed
+
+### Security
+
+[Unreleased]: https://github.com/hanami/hanami-router/compare/v3.1.0...main
+
+## [3.1.0] - 2026-12-21
+
+### Added
+
 - Add `Hanami::Router#use`, to add Rack middleware to the router. In a Hanami app, `use` in your routes now calls this. (@timriley in #316)
 
   ```ruby
@@ -102,8 +118,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Make requests with a JSON body about 10% faster. (@timriley in #322)
 - Keep fewer objects in memory for each route, and allocate fewer objects for each request. (@timriley in #323)
 
-### Deprecated
-
 ### Removed
 
 - **Breaking:** Remove `Hanami::Middleware::App`, the separate layer in front of the router that ran the middleware from `use` in Hanami routes. The router now runs this middleware itself (see `Hanami::Router#use` above). Hanami 3.0 needs `Hanami::Middleware::App`, so it does not work with hanami-router 3.1. Upgrade hanami to v3.1 at the same time as hanami-router. (@timriley in #316)
@@ -122,9 +136,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Allow route names to give only a prefix, with an `as:` of `[prefix, nil]`. Previously, this gave a name with a trailing underscore. For example, `scope "admin" do get "/", to: dashboard, as: [:dashboard, nil] end` now gives `dashboard_admin`, rather than `dashboard_admin_`. (@timriley in #314)
 - Apply Rack env options given as the second argument to `Router#recognize` for a path, such as `recognize("/images", method: :post)`. Before, the router ignored these options, and recognized the route as a GET. (@cllns in #301)
 
-### Security
-
-[Unreleased]: https://github.com/hanami/hanami-router/compare/v3.0.0...main
+[3.1.0]: https://github.com/hanami/hanami-router/compare/v3.0.0...v3.1.0
 
 ## [3.1.0.rc1] - 2026-11-27
 
