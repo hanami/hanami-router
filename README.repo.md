@@ -101,7 +101,7 @@ end
 
 ```ruby
 Hanami::Router.new do
-  get "/hanami(.:format)" to: ->(env) { [200, {}, ["You"ve requested #{ env["router.params"][:format] }!"]] }
+  get "/hanami(.:format)", to: ->(env) { [200, {}, ["You've requested #{ env["router.params"][:format] }!"]] }
 end
 ```
 
@@ -433,7 +433,7 @@ route.endpoint    # => "books.show"
 route.params      # => {id: "23"}
 route.routable?   # => true
 
-route = router.recognize("/books/23", {}, method: :post)
+route = router.recognize("/books/23", method: :post)
 route.verb        # => "POST"
 route.routable?   # => false
 ```

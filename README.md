@@ -113,7 +113,7 @@ end
 
 ```ruby
 Hanami::Router.new do
-  get "/hanami(.:format)" to: ->(env) { [200, {}, ["You"ve requested #{ env["router.params"][:format] }!"]] }
+  get "/hanami(.:format)", to: ->(env) { [200, {}, ["You've requested #{ env["router.params"][:format] }!"]] }
 end
 ```
 
